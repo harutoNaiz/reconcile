@@ -3,6 +3,7 @@
     RECONCILE_DB               SQLite path or postgresql:// URL (default: reconcile.db)
     RAZORPAY_WEBHOOK_SECRET    the secret set on the gateway's webhook (test mode); without it the endpoint is off
     RECONCILE_ADMIN_TOKEN      bearer token for every other write; without it, writes are refused, never open
+    RECONCILE_AGENT_TOKEN      bearer token for agents (the MCP server): may propose and flag, may NOT approve
 
 Run: uvicorn reconcile.service:app
 """
@@ -16,8 +17,9 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from . import gateway, tracing
+from .agent import Tools, payment_history, rupees, validate
 from .ledger import Ledger
-from .money import fmt
+from .money import fmt, to_minor
 
 tracing.setup()
 app = FastAPI(title="reconcile", description="Bank and gateway reconciliation with a propose-only agent")
@@ -36,6 +38,15 @@ def admin(authorization: str = Header(default="")):
     if not token:
         raise HTTPException(503, "writes are disabled: set RECONCILE_ADMIN_TOKEN")
     if authorization != f"Bearer {token}":
+        raise HTTPException(401, "bad or missing bearer token")
+
+
+def agent_or_admin(authorization: str = Header(default="")):
+    """Proposals move no money, so an agent token is enough for them. Approval checks `admin` only."""
+    tokens = [t for t in (os.environ.get("RECONCILE_AGENT_TOKEN"), os.environ.get("RECONCILE_ADMIN_TOKEN")) if t]
+    if not tokens:
+        raise HTTPException(503, "writes are disabled: set RECONCILE_AGENT_TOKEN or RECONCILE_ADMIN_TOKEN")
+    if authorization not in [f"Bearer {t}" for t in tokens]:
         raise HTTPException(401, "bad or missing bearer token")
 
 
@@ -99,6 +110,76 @@ def review_queue(led: Ledger = Depends(ledger)):
 def proposals(led: Ledger = Depends(ledger)):
     return [{"utr": u, "allocations": json.loads(a), "tds": t, "confidence": c, "rationale": r, "model": m,
              "status": st} for u, a, t, c, r, m, st in led.con.execute("SELECT * FROM proposals ORDER BY utr")]
+
+
+@app.get("/invoices")
+def search_invoices(customer: str | None = None, amount: str | None = None, ref: str | None = None,
+                    include_paid: bool = False, led: Ledger = Depends(ledger)):
+    try:
+        return Tools(led.book(), None, {}).search_invoices(customer, amount, ref, include_paid)
+    except ValueError as e:
+        raise HTTPException(422, f"bad amount: {e}")
+
+
+@app.get("/customers")
+def customers(led: Ledger = Depends(ledger)):
+    return Tools(led.book(), None, {}).list_customers()
+
+
+@app.get("/customers/{name}/history")
+def customer_history(name: str, led: Ledger = Depends(ledger)):
+    return Tools(led.book(), None, payment_history(led)).customer_history(name)
+
+
+class Allocation(BaseModel):
+    invoice_id: str
+    amount: str  # rupees, e.g. "76000.00"
+
+
+class Proposal(BaseModel):
+    allocations: list[Allocation]
+    tds: str | None = None
+    confidence: float
+    rationale: str
+    source: str = "api"
+
+
+@app.post("/review-queue/{utr}/proposal", dependencies=[Depends(agent_or_admin)])
+def propose(utr: str, p: Proposal, led: Ledger = Depends(ledger)):
+    """Store a proposal for a credit in suspense, after the same checks the in-process agent gets. Moves no money."""
+    line = next((l for l, _ in led.review_items() if l.utr == utr), None)
+    if line is None:
+        raise HTTPException(404, "no credit with this UTR is waiting for review")
+    try:
+        allocs = [(a.invoice_id.strip().upper(), to_minor(a.amount)) for a in p.allocations]
+        tds_ = to_minor(p.tds) if p.tds else 0
+    except (ValueError, ArithmeticError) as e:
+        raise HTTPException(422, {"rejected": [f"bad amount: {e}"]})
+    errors = validate(led.book(), line, allocs, tds_)
+    if errors:
+        raise HTTPException(422, {"rejected": errors, "credit": rupees(line.amount)})
+    status = "proposed" if p.confidence >= 0.8 else "hint"
+    with led.con:
+        led.con.execute("INSERT INTO proposals VALUES (?,?,?,?,?,?,?) ON CONFLICT (utr) DO UPDATE SET "
+                        "allocations = excluded.allocations, tds = excluded.tds, confidence = excluded.confidence, "
+                        "rationale = excluded.rationale, model = excluded.model, status = excluded.status",
+                        (utr, json.dumps(allocs), tds_, p.confidence, p.rationale[:500], p.source[:80], status))
+        led.audit("proposal", utr=utr, source=p.source, allocations=allocs, confidence=p.confidence)
+    return {"utr": utr, "status": status, "note": "a person must approve this before anything is posted"}
+
+
+class Flag(BaseModel):
+    reason: str
+    source: str = "api"
+
+
+@app.post("/review-queue/{utr}/flag", dependencies=[Depends(agent_or_admin)])
+def flag(utr: str, f: Flag, led: Ledger = Depends(ledger)):
+    if not any(l.utr == utr for l, _ in led.review_items()):
+        raise HTTPException(404, "no credit with this UTR is waiting for review")
+    with led.con:
+        led.audit("flag", utr=utr, source=f.source, reason=f.reason[:500])
+    return {"utr": utr, "status": "left for a person"}
 
 
 class Approval(BaseModel):

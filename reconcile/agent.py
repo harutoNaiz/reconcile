@@ -97,7 +97,7 @@ def validate(book: Book, line: Line, allocs: list, tds_: int) -> list:
 
 # ---- tools ------------------------------------------------------------------------------------------------------
 class Tools:
-    def __init__(self, book: Book, line: Line, history: dict):
+    def __init__(self, book: Book, line: Line | None, history: dict):
         self.book, self.line, self.history = book, line, history
 
     def _row(self, i):

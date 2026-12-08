@@ -103,3 +103,30 @@ def test_approve_endpoint(db_url):
     with chaos.service(db_url) as (client, url):
         r = client.post("/proposals/NOPE/approve", json={"by": "tester"}, headers=chaos.auth())
         assert r.status_code == 404
+
+
+def test_agent_token_can_propose_but_not_approve(db_url, monkeypatch):
+    monkeypatch.setenv("RECONCILE_AGENT_TOKEN", "agent-token")
+    agent = {"Authorization": "Bearer agent-token"}
+    with chaos.service(db_url) as (client, url):
+        # a bank credit nobody can place -> review queue
+        client.post("/statements", params={"name": "s.csv"}, headers=chaos.auth(),
+                    content='Txn Date,Narration,Ref No,Credit\n25/11/2026,IMPS/1/ASHA TRA PVT LTD,UTRX1,"1,000.00"\n')
+        client.post("/runs", headers=chaos.auth())
+        assert [q["utr"] for q in client.get("/review-queue").json()] == ["UTRX1"]
+        assert client.get("/invoices", params={"amount": "1000.00"}).json()["invoices"][0]["invoice_id"] == "INV-1"
+        bad = client.post("/review-queue/UTRX1/proposal", headers=agent, json={
+            "allocations": [{"invoice_id": "INV-1", "amount": "900.00"}], "confidence": 0.9, "rationale": "x"})
+        assert bad.status_code == 422
+        assert any("but the credit is" in e for e in bad.json()["detail"]["rejected"])
+        assert client.get("/proposals").json() == []  # a rejected proposal is not stored
+        ok = client.post("/review-queue/UTRX1/proposal", headers=agent, json={
+            "allocations": [{"invoice_id": "INV-1", "amount": "1000.00"}], "confidence": 0.9,
+            "rationale": "ASHA TRA PVT LTD is Asha Traders; only open invoice of this amount", "source": "mcp:test"})
+        assert ok.status_code == 200 and ok.json()["status"] == "proposed"
+        before = client.get("/balances").json()
+        assert client.post("/proposals/UTRX1/approve", json={"by": "agent"}, headers=agent).status_code == 401
+        assert client.get("/balances").json() == before  # the agent token moved no money
+        assert client.post("/proposals/UTRX1/approve", json={"by": "accountant"}, headers=chaos.auth()).status_code == 200
+        assert client.get("/review-queue").json() == []
+        assert client.post("/review-queue/NOPE/flag", headers=agent, json={"reason": "r"}).status_code == 404
