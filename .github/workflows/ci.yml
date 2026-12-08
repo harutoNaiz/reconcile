@@ -8,9 +8,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest
+      - run: pip install pytest fastapi httpx opentelemetry-sdk
       - run: python -m pytest -q
       - run: python -m reconcile demo --out /tmp/demo
+      - run: python -m reconcile chaos
       - name: rules never propose a wrong allocation on the eval seeds
         env:
           RECONCILE_EVALS: /tmp/evals
@@ -33,6 +34,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest "psycopg[binary]"
+      - run: pip install pytest "psycopg[binary]" fastapi httpx opentelemetry-sdk
       - name: same tests, Postgres backend
         run: python -m pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    env:
+      RECONCILE_ADMIN_TOKEN: ci-only
+      RAZORPAY_WEBHOOK_SECRET: ci-only
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build --wait
+      - name: smoke test against Postgres
+        run: |
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 localhost:8000/health
+          curl -fsS -X POST -H "Authorization: Bearer ci-only" localhost:8000/runs
+          curl -fsS localhost:8000/runs
+      - if: always()
+        run: docker compose logs app && docker compose down -v

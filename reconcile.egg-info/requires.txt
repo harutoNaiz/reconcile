@@ -1,0 +1,15 @@
+
+[agent]
+openai>=1.40
+psutil
+
+[dev]
+pytest
+
+[service]
+fastapi
+uvicorn
+httpx
+psycopg[binary]
+opentelemetry-sdk
+opentelemetry-exporter-otlp-proto-http

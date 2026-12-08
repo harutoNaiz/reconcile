@@ -1,0 +1,37 @@
+# Local stack: Postgres + the service. `docker compose --profile tracing up` also starts Jaeger (UI on :16686).
+# Secrets come from your shell or a .env file (git-ignored); nothing real belongs in this file.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-reconcile-local}
+      POSTGRES_DB: reconcile
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d reconcile"]
+      interval: 3s
+      retries: 20
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      RECONCILE_DB: postgresql://postgres:${POSTGRES_PASSWORD:-reconcile-local}@db:5432/reconcile
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      RECONCILE_ADMIN_TOKEN: ${RECONCILE_ADMIN_TOKEN:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  jaeger:
+    profiles: ["tracing"]
+    image: jaegertracing/all-in-one:1.62.0
+    ports:
+      - "16686:16686"
+      - "4318:4318"
+
+volumes:
+  pgdata:

@@ -79,6 +79,11 @@ def cmd_eval_report(_):
     print(evals.report())
 
 
+def cmd_chaos(_):
+    from . import chaos
+    print(chaos.render(chaos.run_all()))
+
+
 def model_args(p):
     p.add_argument("--model", required=True, help="model name, or baseline:rules-only / baseline:oldest-first in eval")
     p.add_argument("--base-url", default="http://localhost:11434/v1")
@@ -136,10 +141,11 @@ def main():
     ev.add_argument("--max-wrong", type=int, default=None, help="exit 1 if this agent has more wrong proposals (for CI)")
     model_args(ev)
     sub.add_parser("eval-report", help="evals/results/*.jsonl -> evals/RESULTS.md")
+    sub.add_parser("chaos", help="webhook chaos scenarios through the HTTP service (needs fastapi, httpx)")
     a = ap.parse_args()
     {"synth": cmd_synth, "run": cmd_run, "score": cmd_score, "review": cmd_review, "demo": cmd_demo,
      "agent": cmd_agent, "proposals": cmd_proposals, "approve": cmd_approve, "eval": cmd_eval,
-     "eval-report": cmd_eval_report}[a.cmd](a)
+     "eval-report": cmd_eval_report, "chaos": cmd_chaos}[a.cmd](a)
 
 
 if __name__ == "__main__":

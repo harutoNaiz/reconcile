@@ -1,13 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "reconcile"
-version = "0.1.0"
-description = "Bank-to-invoice reconciliation: deterministic rules, an idempotent double-entry ledger and an audit trail"
+version = "0.2.0"
+description = "Bank and gateway reconciliation: rules that refuse to guess, an idempotent double-entry ledger, a propose-only LLM agent, evals"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest"]
 agent = ["openai>=1.40", "psutil"]
+service = ["fastapi", "uvicorn", "httpx", "psycopg[binary]", "opentelemetry-sdk", "opentelemetry-exporter-otlp-proto-http"]
 
 [project.scripts]
 reconcile = "reconcile.cli:main"
+
+[tool.setuptools]
+packages = ["reconcile"]

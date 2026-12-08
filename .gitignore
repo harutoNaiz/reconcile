@@ -1,7 +1,7 @@
-__pycache__/
-*.pyc
-.pytest_cache/
-.env
-*.key
-data/
 *.db
+*.key
+*.pyc
+.env
+.pytest_cache/
+__pycache__/
+data/
