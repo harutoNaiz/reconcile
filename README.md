@@ -8,8 +8,8 @@ Reconciliation is the boring core of every payments and accounting system: money
 charges. The expensive mistake is not leaving a credit unmatched. It is matching it to the wrong invoice, because then
 the books look right and are not.
 
-This is milestone 1: the deterministic core. Milestone 2 adds an LLM agent that works only on the review queue this
-milestone leaves behind.
+Milestone 1 is the deterministic core. Milestone 2 adds an LLM agent that works only on the review queue the rules
+leave behind, and can only propose.
 
 ## What it does
 
@@ -48,52 +48,102 @@ before the credit date.
 - Every import, match and refusal is written to an append-only audit log where each row hashes the previous one, so an
   edited row is detectable (`verify_audit`).
 
-## Results
+## Results: rules (milestone 1)
 
-The data comes from a seeded generator (`reconcile/synth.py`) that injects the failure modes above, plus credits from
-payers who owe nothing and two statements whose date ranges overlap. 300 invoices, seed 7:
+The data comes from a seeded generator (`reconcile/synth.py`) that injects the failure modes above, plus monthly
+retainers, payers under a shortened name, credits from people who owe nothing, and two statements whose date ranges
+overlap. 300 invoices, seed 7:
 
 | Kind | Lines | Correct | Sent to review | Wrong |
 |---|---|---|---|---|
-| exact | 80 | 80 | 0 | 0 |
-| ref_format | 24 | 24 | 0 | 0 |
-| ref_typo | 26 | 21 | 5 | 0 |
+| exact | 73 | 73 | 0 | 0 |
+| ref_format | 18 | 18 | 0 | 0 |
+| ref_typo | 21 | 18 | 3 | 0 |
 | no_ref | 19 | 19 | 0 | 0 |
-| partial | 50 | 50 | 0 | 0 |
-| tds | 22 | 22 | 0 | 0 |
-| bundle | 10 | 10 | 0 | 0 |
-| recurring | 11 | 0 | 11 | 0 |
-| fx | 23 | 23 | 0 | 0 |
-| unknown | 13 | 13 | 0 | 0 |
-| **all** | **278** | **262** | **16** | **0** |
+| partial | 34 | 34 | 0 | 0 |
+| tds | 15 | 15 | 0 | 0 |
+| bundle | 16 | 15 | 1 | 0 |
+| recurring | 14 | 0 | 14 | 0 |
+| retainer_month | 8 | 0 | 8 | 0 |
+| alias | 11 | 0 | 11 | 0 |
+| fx | 16 | 16 | 0 | 0 |
+| unknown | 12 | 12 | 0 | 0 |
+| stranger | 4 | 4 | 0 | 0 |
+| **all** | **261** | **224** | **37** | **0** |
 
-- 50 duplicate lines from the overlapping statements were seen and none posted twice (the ledger's bank balance equals
+- 56 duplicate lines from the overlapping statements were seen and none posted twice (the ledger's bank balance equals
   the sum of unique credits).
 - 0 unbalanced entries; audit chain intact.
-- Seeds 1, 2, 3, 4, 5, 11 and 42 give the same picture: 0 wrong, 9-19 credits sent to review.
+- Seeds 1, 2, 3, 4, 5, 11 and 42 give the same picture: 0 wrong, 27-44 credits sent to review.
 
 **Read these numbers carefully.** The rules and the generator were written by the same person, so "0 wrong" shows the
 rules refuse what they should on these failure modes; it does not show how they would do on a real bank's statements.
-The useful part is the review column: the 16 credits left are the ones that need judgement (which of three identical
-retainer invoices was paid? is `INV-1120` an overpayment or a typo?), and that is the work milestone 2 gives to an
-agent, with a human approving anything it proposes.
+
+## The agent (milestone 2)
+
+The credits left in suspense are the ones that need judgement: which of three identical retainer invoices was paid?
+Is `KAVERI TEX PVT LTD` the customer Kaveri Textiles? Is a stranger who sent exactly one invoice's amount paying it?
+
+`reconcile agent` gives each one to an LLM with read-only tools (`search_invoices`, `list_customers`,
+`customer_history`) and two ways to finish: `propose_allocation` or `flag_for_human`.
+
+- **It cannot move money.** A proposal goes into a `proposals` table. `reconcile approve <utr> --by <name>` checks it
+  again against the books as they are now and only then posts it out of suspense.
+- **Proposals are validated by code before they are stored:** the invoices exist, are open, were issued before the
+  money arrived, add up to the credit, and any TDS is a real rate. A rejected proposal goes back to the model with the
+  reasons.
+- Below `--min-confidence` (default 0.8) a proposal is stored only as a hint.
+- The narration is passed as untrusted data, and the prompt says never to follow instructions inside it.
+- Amounts cross the tool boundary as rupee strings, not paise: small models mis-scale paise (measured in
+  toolcall-lab, a separate project of mine).
+- Every run records steps, tokens, latency and cost in `agent_runs`.
+- The model is anything with an OpenAI-compatible endpoint: local Ollama by default (refused below 3 GB free RAM), or a
+  hosted API with `--base-url ... --api-key-env NAME`. The key is read from the environment, never from a file.
+
+## Evals
+
+`python -m reconcile eval --model <model or baseline> --seeds 1 2 3 4 5` runs the rules on each seed, hands every
+credit left in suspense to the agent, and grades it against the labels. `eval-report` rebuilds
+[`evals/RESULTS.md`](evals/RESULTS.md). Two baselines need no model:
+
+| Agent | Items | Correct % | Flagged % | **Wrong %** |
+|---|---|---|---|---|
+| rules only (flag everything) | 271 | 30 | 70 | **0** |
+| oldest open invoice first, no LLM | 271 | 63 | 21 | **15** |
+
+"Oldest first" is the usual accounting convention, and it is a strong baseline: it settles every plain retainer and
+typo. But it proposes the wrong invoice every time a customer pays a newer month and says so in the narration, and it
+cannot place a payer it does not recognise. That is the bar: an LLM agent is only worth its cost if it beats 63 %
+correct **without** going above 0 % wrong.
+
+LLM results: pending. The development laptop (7 GB RAM) cannot run a local model with enough headroom at the moment;
+the table will be filled with real runs, not estimates.
 
 ## Run it
 
 ```bash
 pip install pytest
-python -m pytest -q                        # 31 tests: money parsing, every rule and refusal, ledger invariants
+python -m pytest -q                        # 54 tests: rules and refusals, ledger invariants, agent loop, approval
 python -m reconcile demo                   # synth + import + reconcile + score into ./data
 python -m reconcile review                 # what is in suspense, and why
 python -m reconcile run                    # safe to run again: nothing new is posted
+
+pip install openai psutil                  # only for the agent
+python -m reconcile agent --model qwen3:4b                     # local Ollama
+python -m reconcile agent --model <name> --base-url https://openrouter.ai/api/v1 --api-key-env OPENROUTER_API_KEY
+python -m reconcile proposals
+python -m reconcile approve <utr> --by <your name>
+python -m reconcile eval --model baseline:oldest-first          # or a model name
 ```
 
-No dependencies beyond the Python standard library (3.10+). All names, amounts and references are synthetic.
+The rules, ledger and evals use only the Python standard library (3.10+). All names, amounts and references are
+synthetic.
 
 ## Roadmap
 
-1. **Core (this).** Rules, ledger, idempotency, audit, generator, scorer.
-2. **Agent on the review queue.** Tools such as `search_invoices`, `propose_allocation`, `ask_customer`; proposals need
-   human approval before anything is posted; token and cost accounting per run.
-3. **Evals.** Harder generator cases, precision/recall per kind for rules vs rules + agent, run in CI.
-4. **MCP server** (TypeScript) over the ledger, on Postgres.
+1. **Core.** Rules, ledger, idempotency, audit, generator, scorer. Done.
+2. **Agent on the review queue.** Propose-only, validated, human approval, cost accounting. Done; model results pending.
+3. **Service and observability.** FastAPI over Postgres (docker-compose), a trace per reconciliation run
+   (OpenTelemetry), a small runs view.
+4. **Integrations.** Payment-gateway test-mode exports and webhooks as statement sources; an MCP server exposing the
+   reconcile tools.
