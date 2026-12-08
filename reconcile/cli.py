@@ -39,6 +39,52 @@ def cmd_review(a):
         print(f"{d}  {fmt(amt):>14s}  {narr[:48]:48s}  {reason}")
 
 
+def provider_from(a):
+    from .agent import OpenAICompatible
+    return OpenAICompatible(a.model, a.base_url, a.api_key_env, a.min_free_gb)
+
+
+def cmd_agent(a):
+    from .agent import run_queue
+    for line, _, r, cost in run_queue(Ledger(a.db), provider_from(a), a.min_confidence, a.max_steps,
+                                      (a.usd_in, a.usd_out)):
+        print(f"{line.utr}  {fmt(line.amount):>14s}  {r.outcome:14s} {r.allocations or ''} {r.rationale[:80]}")
+
+
+def cmd_proposals(a):
+    for utr, allocs, tds_, conf, why, model, status in Ledger(a.db).con.execute(
+            "SELECT utr, allocations, tds, confidence, rationale, model, status FROM proposals ORDER BY status, utr"):
+        print(f"{utr}  {status:8s} {conf:.2f}  {allocs}{f' tds {tds_}' if tds_ else ''}  [{model}] {why[:80]}")
+
+
+def cmd_approve(a):
+    led = Ledger(a.db)
+    for utr in a.utr:
+        print(utr, "approved and posted" if led.approve(utr, a.by) else "no open proposal")
+
+
+def cmd_eval(a):
+    from . import evals
+    provider = None if a.model.startswith("baseline:") else provider_from(a)
+    evals.run(a.model, provider, a.seeds, a.invoices, a.min_confidence, (a.usd_in, a.usd_out))
+    print(evals.report())
+
+
+def cmd_eval_report(_):
+    from . import evals
+    print(evals.report())
+
+
+def model_args(p):
+    p.add_argument("--model", required=True, help="model name, or baseline:rules-only / baseline:oldest-first in eval")
+    p.add_argument("--base-url", default="http://localhost:11434/v1")
+    p.add_argument("--api-key-env", default=None, help="NAME of the env var that holds the key (never the key)")
+    p.add_argument("--min-free-gb", type=float, default=3.0, help="local models: refuse below this much free RAM")
+    p.add_argument("--min-confidence", type=float, default=0.8, help="below this a proposal is only a hint")
+    p.add_argument("--usd-in", type=float, default=0.0, help="price per 1M prompt tokens, for cost accounting")
+    p.add_argument("--usd-out", type=float, default=0.0, help="price per 1M completion tokens")
+
+
 def cmd_demo(a):
     out = Path(a.out)
     db = out / "ledger.db"
@@ -69,8 +115,25 @@ def main():
     d.add_argument("--out", default="data")
     d.add_argument("--seed", type=int, default=7)
     d.add_argument("--invoices", type=int, default=300)
+    ag = sub.add_parser("agent", help="milestone 2: let a model investigate the review queue (proposes only)")
+    ag.add_argument("--db", default="data/ledger.db")
+    ag.add_argument("--max-steps", type=int, default=8)
+    model_args(ag)
+    pr = sub.add_parser("proposals", help="list agent proposals")
+    pr.add_argument("--db", default="data/ledger.db")
+    ap_ = sub.add_parser("approve", help="post proposals after checking them again")
+    ap_.add_argument("utr", nargs="+")
+    ap_.add_argument("--by", required=True, help="who approves (goes into the audit log)")
+    ap_.add_argument("--db", default="data/ledger.db")
+    ev = sub.add_parser("eval", help="score an agent or baseline on the review queues of several seeds")
+    ev.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
+    ev.add_argument("--invoices", type=int, default=300)
+    model_args(ev)
+    sub.add_parser("eval-report", help="evals/results/*.jsonl -> evals/RESULTS.md")
     a = ap.parse_args()
-    {"synth": cmd_synth, "run": cmd_run, "score": cmd_score, "review": cmd_review, "demo": cmd_demo}[a.cmd](a)
+    {"synth": cmd_synth, "run": cmd_run, "score": cmd_score, "review": cmd_review, "demo": cmd_demo,
+     "agent": cmd_agent, "proposals": cmd_proposals, "approve": cmd_approve, "eval": cmd_eval,
+     "eval-report": cmd_eval_report}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -27,6 +27,11 @@ CREATE TABLE IF NOT EXISTS postings(entry_id INTEGER NOT NULL REFERENCES entries
 CREATE TABLE IF NOT EXISTS allocations(entry_id INTEGER NOT NULL REFERENCES entries(id), invoice_id TEXT NOT NULL
     REFERENCES invoices(id), applied INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS review_queue(utr TEXT PRIMARY KEY REFERENCES bank_lines(utr), reason TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS proposals(utr TEXT PRIMARY KEY REFERENCES bank_lines(utr), allocations TEXT NOT NULL,
+    tds INTEGER NOT NULL, confidence REAL NOT NULL, rationale TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_runs(id INTEGER PRIMARY KEY, utr TEXT NOT NULL, model TEXT NOT NULL, outcome TEXT NOT NULL,
+    steps INTEGER NOT NULL, prompt_tokens INTEGER NOT NULL, completion_tokens INTEGER NOT NULL, latency_s REAL NOT NULL,
+    cost_usd REAL NOT NULL, detail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY, at TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL,
     prev TEXT NOT NULL, hash TEXT NOT NULL);
 """
@@ -163,6 +168,38 @@ class Ledger:
                 raise Unbalanced(f"{line.utr}: {dec.rule} left {rest} paise unexplained")
             legs.append(("fx_gain_loss", rest))
         return legs
+
+    # ---- human approval of agent proposals ----------------------------------------------------------------------
+    def review_items(self) -> list:
+        """Credits in suspense: (Line, the rule's reason)."""
+        rows = self.con.execute("SELECT b.utr, b.date, b.amount, b.narration, r.reason FROM review_queue r "
+                                "JOIN bank_lines b USING (utr) ORDER BY b.date, b.utr").fetchall()
+        return [(Line(u, date.fromisoformat(d), a, n), why) for u, d, a, n, why in rows]
+
+    def approve(self, utr: str, by: str) -> bool:
+        """Post a proposal: move the credit out of suspense into the receivables it settles. Checked again first,
+        because the books may have moved since the agent proposed it."""
+        from .agent import validate  # avoid an import cycle
+        row = self.con.execute("SELECT allocations, tds FROM proposals WHERE utr = ? AND status = 'proposed'",
+                               (utr,)).fetchone()
+        if not row:
+            return False
+        allocs, tds_ = [tuple(a) for a in json.loads(row[0])], row[1]
+        line = next(l for l, _ in self.review_items() if l.utr == utr)
+        book = self.book()
+        errors = validate(book, line, allocs, tds_)
+        if errors:
+            raise ValueError("; ".join(errors))
+        legs = [("suspense", line.amount)] + [(f"ar:{book.invoices[i].customer}", -a) for i, a in allocs]
+        if tds_:
+            legs.append(("tds_receivable", tds_))
+        with self.con:
+            if not self.post(f"resolve:{utr}", line.date, "approved", f"approved by {by}", legs, allocs):
+                return False
+            self.con.execute("DELETE FROM review_queue WHERE utr = ?", (utr,))
+            self.con.execute("UPDATE proposals SET status = 'approved' WHERE utr = ?", (utr,))
+            self.audit("approve", utr=utr, by=by, allocations=allocs, tds=tds_)
+        return True
 
     # ---- reports -----------------------------------------------------------------------------------------------
     def balances(self) -> dict:

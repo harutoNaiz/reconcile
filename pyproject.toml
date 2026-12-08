@@ -7,6 +7,7 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest"]
+agent = ["openai>=1.40", "psutil"]
 
 [project.scripts]
 reconcile = "reconcile.cli:main"
