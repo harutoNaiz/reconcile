@@ -42,16 +42,21 @@ def grade(truth: list, r: Result) -> str:
     return "correct" if sorted(r.allocations) == truth else "wrong"
 
 
-def run(agent_name: str, provider, seeds, n_invoices=300, min_confidence=0.8, usd_per_mtok=(0.0, 0.0)) -> Path:
+def results_file(agent_name: str, heldout: bool = False) -> Path:
+    return RESULTS / f"{re.sub(r'[^A-Za-z0-9._-]+', '_', agent_name)}{'.heldout' if heldout else ''}.jsonl"
+
+
+def run(agent_name: str, provider, seeds, n_invoices=300, min_confidence=0.8, usd_per_mtok=(0.0, 0.0),
+        heldout=False) -> Path:
     RESULTS.mkdir(parents=True, exist_ok=True)
-    out = RESULTS / f"{re.sub(r'[^A-Za-z0-9._-]+', '_', agent_name)}.jsonl"
+    out = results_file(agent_name, heldout)
     done = set()
     if out.exists():
         done = {(r["seed"], r["utr"]) for r in map(json.loads, out.read_text(encoding="utf-8").splitlines())}
     with out.open("a", encoding="utf-8") as f, tempfile.TemporaryDirectory() as tmp:
         for seed in seeds:
             data = Path(tmp) / f"s{seed}"
-            synth.write(data, seed, n_invoices)
+            synth.write(data, seed, n_invoices, heldout=heldout)
             led = Ledger(":memory:")
             led.import_rates(data / "fx_rates.csv")
             led.import_invoices(data / "invoices.csv")
@@ -70,7 +75,8 @@ def run(agent_name: str, provider, seeds, n_invoices=300, min_confidence=0.8, us
                 else:
                     r = investigate(provider, book, line, reason, history, min_confidence)
                 kind, t = truth[line.utr]
-                row = {"model": agent_name, "prompt_sha": None if agent_name.startswith("baseline:") else PROMPT_SHA, "seed": seed, "utr": line.utr, "kind": kind, "grade": grade(t, r),
+                row = {"model": agent_name, "prompt_sha": None if agent_name.startswith("baseline:") else PROMPT_SHA,
+                       "set": "heldout" if heldout else "dev", "seed": seed, "utr": line.utr, "kind": kind, "grade": grade(t, r),
                        "outcome": r.outcome, "truth": t, "proposal": r.allocations, "tds": r.tds,
                        "confidence": r.confidence, "steps": r.steps, "invalid_proposals": r.invalid_proposals,
                        "prompt_tokens": r.prompt_tokens, "completion_tokens": r.completion_tokens,
@@ -84,8 +90,8 @@ def run(agent_name: str, provider, seeds, n_invoices=300, min_confidence=0.8, us
     return out
 
 
-def wrong_count(agent_name: str) -> tuple:
-    out = RESULTS / f"{re.sub(r'[^A-Za-z0-9._-]+', '_', agent_name)}.jsonl"
+def wrong_count(agent_name: str, heldout: bool = False) -> tuple:
+    out = results_file(agent_name, heldout)
     rows = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines() if l.strip()]
     return sum(r["grade"] == "wrong" for r in rows), len(rows)
 
@@ -101,11 +107,12 @@ def report() -> str:
         raise SystemExit("no eval results yet: run `python -m reconcile eval --model baseline:oldest-first` first")
     by = collections.defaultdict(list)
     for r in rows:
-        by[r["model"]].append(r)
+        by[r["model"] + (" [held-out]" if r.get("set") == "heldout" else "")].append(r)
     out = ["# Agent evals: the review queue", "",
            "Items are the credits the rules left in suspense (seeds: "
            + ", ".join(sorted({str(r['seed']) for r in rows}, key=int)) + "). "
-           "Wrong = proposed an allocation that differs from the label. Flagged and failed are safe: nothing is proposed.",
+           "Wrong = proposed an allocation that differs from the label. Flagged and failed are safe: nothing is proposed. "
+           "[held-out] rows add two kinds written after the agent prompt was frozen (sha bae51992290a).",
            "", "| Agent | Items | Correct % | Flagged % | Failed % | **Wrong %** | Invalid proposals caught | "
                "Tokens / item | p50 s | p95 s | $ / 1k items |",
            "|---|---|---|---|---|---|---|---|---|---|---|"]
@@ -132,7 +139,7 @@ def report() -> str:
         for m in by:
             out += [f"- **{m}** · seed {r['seed']} · {r['kind']} · `{r['narration'][:50]}`: proposed "
                     f"{r['proposal']}, truth {r['truth']} (confidence {r['confidence']})"
-                    for r in [w for w in wrong if w["model"] == m][:10]]
+                    for r in [w for w in by[m] if w["grade"] == "wrong"][:10]]
     text = "\n".join(out) + "\n"
     (ROOT / "RESULTS.md").write_text(text, encoding="utf-8")
     return text

@@ -49,7 +49,7 @@ def score(data: Path, ledger: Ledger) -> dict:
 
 def render(s: dict) -> str:
     rows = ["| Kind | Lines | Correct | Sent to review | Wrong |", "|---|---|---|---|---|"]
-    order = ["exact", "ref_format", "ref_typo", "no_ref", "partial", "tds", "bundle", "recurring", "retainer_month", "alias", "fx",
+    order = ["exact", "ref_format", "ref_typo", "no_ref", "partial", "tds", "bundle", "recurring", "retainer_month", "two_months", "alias", "bill_ref", "fx",
              "unknown", "stranger"]
     for k in sorted(s["by_kind"], key=lambda k: order.index(k) if k in order else 99):
         c = s["by_kind"][k]

@@ -34,7 +34,11 @@ USD_CUSTOMERS = ["Bluefin Analytics LLC", "Harbor Pike Inc"]
 UNKNOWN_PAYERS = ["R K Enterprises", "Sunrise Agencies", "M S Kulkarni", "Om Sai Distributors"]
 KINDS = {"exact": 30, "ref_format": 10, "ref_typo": 8, "no_ref": 10, "partial": 8, "tds": 8, "bundle": 6, "recurring": 5,
          "retainer_month": 4, "alias": 4, "unpaid": 10}
-MONTHLY = ("recurring", "retainer_month")
+# Held-out kinds: written after the agent prompt was frozen (sha bae51992290a, commit e983fca). Off by default, so the
+# dev set does not change; `reconcile eval --heldout` turns them on.
+HELDOUT_KINDS = {"bill_ref": 6, "two_months": 5}
+PERSONAL_HANDLES = ["ramesh.k@oksbi", "priya.accounts@okhdfcbank", "9845012345@ybl", "anand.r@okicici"]
+MONTHLY = ("recurring", "retainer_month", "two_months")
 START = date(2026, 10, 1)
 
 
@@ -59,7 +63,7 @@ def months_back(d: date, k: int) -> date:
     return date(m // 12, m % 12 + 1, 5)
 
 
-def generate(seed: int = 7, n_invoices: int = 300, days: int = 60):
+def generate(seed: int = 7, n_invoices: int = 300, days: int = 60, heldout: bool = False):
     rng = random.Random(seed)
     rates, r = {}, 8400  # paise per USD
     for d in range(days + 60):
@@ -88,7 +92,8 @@ def generate(seed: int = 7, n_invoices: int = 300, days: int = 60):
     num = 1001
     while num < 1001 + n_invoices:
         usd = rng.random() < 0.08
-        kind = "fx" if usd else rng.choices(list(KINDS), weights=list(KINDS.values()))[0]
+        kinds = {**KINDS, **HELDOUT_KINDS} if heldout else KINDS
+        kind = "fx" if usd else rng.choices(list(kinds), weights=list(kinds.values()))[0]
         cust = rng.choice(USD_CUSTOMERS if usd else INR_CUSTOMERS)
         issued = START + timedelta(rng.randrange(days))
         if kind in MONTHLY:
@@ -96,7 +101,7 @@ def generate(seed: int = 7, n_invoices: int = 300, days: int = 60):
         paid = issued + timedelta(rng.randrange(1, 15 if kind in MONTHLY else 30))
         group = []
         retainer = max(100000, inr_amount() // 100000 * 100000)  # whole thousands of rupees, the same every month
-        for k in range(rng.randint(2, 3) if kind in ("bundle", *MONTHLY) else 1):
+        for k in range(3 if kind == "two_months" else rng.randint(2, 3) if kind in ("bundle", *MONTHLY) else 1):
             amount = retainer if kind in MONTHLY else rng.randrange(200, 20000) * 100 if usd else inr_amount()
             group.append({"id": f"INV-{num}", "customer": cust, "currency": "USD" if usd else "INR",
                           "amount": amount, "issued": months_back(issued, k) if kind in MONTHLY else issued,
@@ -125,6 +130,14 @@ def generate(seed: int = 7, n_invoices: int = 300, days: int = 60):
             month = inv["issued"].strftime("%b %y").upper()
             credit(paid, amt, neft(cust, rng.choice([f"RETAINER {month}", f"{month} RETAINER FEE"])), kind,
                    [(inv["id"], amt)])
+        elif kind == "bill_ref":  # paid from someone's personal UPI, reference typed as a bill number
+            note = rng.choice([f"BILL NO {digits}", f"bill {digits}", f"#{digits} payment"])
+            credit(paid, amt, f"UPI/{rng.choice(PERSONAL_HANDLES)}/{note}", kind, [(ref, amt)])
+        elif kind == "two_months":  # two of three open retainer months, named in the narration
+            pair = sorted(rng.sample(group, 2), key=lambda g: g["issued"])
+            months = "+".join(g["issued"].strftime("%b").upper() for g in pair)
+            credit(paid, 2 * amt, neft(cust, f"RETAINER {months} {pair[-1]['issued']:%y}"), kind,
+                   [(g["id"], g["amount"]) for g in pair])
         elif kind == "alias":
             narr = rng.choice([f"NEFT/N{rng.randrange(10 ** 8, 10 ** 9)}/{alias(cust)}/PAYMENT",
                                f"IMPS/{rng.randrange(10 ** 9)}/{alias(cust)}"])
@@ -160,8 +173,8 @@ def generate(seed: int = 7, n_invoices: int = 300, days: int = 60):
     return invoices, lines, rates
 
 
-def write(out: Path, seed: int = 7, n_invoices: int = 300) -> dict:
-    invoices, lines, rates = generate(seed, n_invoices)
+def write(out: Path, seed: int = 7, n_invoices: int = 300, heldout: bool = False) -> dict:
+    invoices, lines, rates = generate(seed, n_invoices, heldout=heldout)
     out.mkdir(parents=True, exist_ok=True)
     with (out / "invoices.csv").open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)

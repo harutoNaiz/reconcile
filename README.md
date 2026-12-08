@@ -106,15 +106,23 @@ Is `KAVERI TEX PVT LTD` the customer Kaveri Textiles? Is a stranger who sent exa
 credit left in suspense to the agent, and grades it against the labels. `eval-report` rebuilds
 [`evals/RESULTS.md`](evals/RESULTS.md). Two baselines need no model:
 
-| Agent | Items | Correct % | Flagged % | **Wrong %** |
-|---|---|---|---|---|
-| rules only (flag everything) | 271 | 30 | 70 | **0** |
-| oldest open invoice first, no LLM | 271 | 63 | 21 | **15** |
+| Agent | Set | Items | Correct % | Flagged % | **Wrong %** |
+|---|---|---|---|---|---|
+| rules only (flag everything) | dev | 271 | 30 | 70 | **0** |
+| oldest open invoice first, no LLM | dev | 271 | 63 | 21 | **15** |
+| rules only | held-out | 343 | 22 | 78 | **0** |
+| oldest open invoice first, no LLM | held-out | 343 | 44 | 44 | **12** |
 
 "Oldest first" is the usual accounting convention, and it is a strong baseline: it settles every plain retainer and
 typo. But it proposes the wrong invoice every time a customer pays a newer month and says so in the narration, and it
 cannot place a payer it does not recognise. That is the bar: an LLM agent is only worth its cost if it beats 63 %
 correct **without** going above 0 % wrong.
+
+**Held-out set.** The agent prompt was frozen first (fingerprint `bae51992290a`, commit `e983fca`; every eval row
+stores the fingerprint). Two kinds were written only after that commit and are off unless you pass `--heldout`:
+`bill_ref` (paid from someone's personal UPI with the note "BILL NO 1023") and `two_months` (one credit for two named
+retainer months out of three open). Since the prompt never saw them, they test whether the agent generalises or only
+fits the cases its author had in mind. CI fails the build if the rules-only baseline is ever wrong on the eval seeds.
 
 LLM results: pending. The development laptop (7 GB RAM) cannot run a local model with enough headroom at the moment;
 the table will be filled with real runs, not estimates.

@@ -66,10 +66,10 @@ def cmd_approve(a):
 def cmd_eval(a):
     from . import evals
     provider = None if a.model.startswith("baseline:") else provider_from(a)
-    evals.run(a.model, provider, a.seeds, a.invoices, a.min_confidence, (a.usd_in, a.usd_out))
+    evals.run(a.model, provider, a.seeds, a.invoices, a.min_confidence, (a.usd_in, a.usd_out), a.heldout)
     print(evals.report())
     if a.max_wrong is not None:
-        wrong, n = evals.wrong_count(a.model)
+        wrong, n = evals.wrong_count(a.model, a.heldout)
         if wrong > a.max_wrong:
             sys.exit(f"{a.model}: {wrong} wrong of {n}, more than the allowed {a.max_wrong}")
 
@@ -132,6 +132,7 @@ def main():
     ev = sub.add_parser("eval", help="score an agent or baseline on the review queues of several seeds")
     ev.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
     ev.add_argument("--invoices", type=int, default=300)
+    ev.add_argument("--heldout", action="store_true", help="add the kinds written after the prompt was frozen")
     ev.add_argument("--max-wrong", type=int, default=None, help="exit 1 if this agent has more wrong proposals (for CI)")
     model_args(ev)
     sub.add_parser("eval-report", help="evals/results/*.jsonl -> evals/RESULTS.md")
