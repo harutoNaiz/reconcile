@@ -14,16 +14,17 @@ Results go to evals/results/<model>.jsonl (one row per item, resumable) and eval
 import collections
 import csv
 import json
+import os
 import re
 import statistics
 import tempfile
 from pathlib import Path
 
 from . import synth
-from .agent import OldestFirst, Result, investigate, payment_history
+from .agent import PROMPT_SHA, OldestFirst, Result, investigate, payment_history
 from .ledger import Ledger
 
-ROOT = Path(__file__).resolve().parent.parent / "evals"
+ROOT = Path(os.environ.get("RECONCILE_EVALS", Path(__file__).resolve().parent.parent / "evals"))
 RESULTS = ROOT / "results"
 
 
@@ -69,7 +70,7 @@ def run(agent_name: str, provider, seeds, n_invoices=300, min_confidence=0.8, us
                 else:
                     r = investigate(provider, book, line, reason, history, min_confidence)
                 kind, t = truth[line.utr]
-                row = {"model": agent_name, "seed": seed, "utr": line.utr, "kind": kind, "grade": grade(t, r),
+                row = {"model": agent_name, "prompt_sha": None if agent_name.startswith("baseline:") else PROMPT_SHA, "seed": seed, "utr": line.utr, "kind": kind, "grade": grade(t, r),
                        "outcome": r.outcome, "truth": t, "proposal": r.allocations, "tds": r.tds,
                        "confidence": r.confidence, "steps": r.steps, "invalid_proposals": r.invalid_proposals,
                        "prompt_tokens": r.prompt_tokens, "completion_tokens": r.completion_tokens,
@@ -81,6 +82,12 @@ def run(agent_name: str, provider, seeds, n_invoices=300, min_confidence=0.8, us
                 print(f"[{row['grade']:7s}] seed {seed} {kind:10s} {r.outcome:14s} {r.latency_s:6.1f}s  "
                       f"{line.narration[:40]}")
     return out
+
+
+def wrong_count(agent_name: str) -> tuple:
+    out = RESULTS / f"{re.sub(r'[^A-Za-z0-9._-]+', '_', agent_name)}.jsonl"
+    rows = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines() if l.strip()]
+    return sum(r["grade"] == "wrong" for r in rows), len(rows)
 
 
 def pct(n, d):

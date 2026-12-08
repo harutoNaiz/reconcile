@@ -11,6 +11,7 @@ Amounts cross the tool boundary as rupee strings ("76000.00"), not paise integer
 The model is anything with an OpenAI-compatible chat endpoint: a local Ollama by default, or a hosted API whose key
 is read from an environment variable named on the command line. Keys never go in a file.
 """
+import hashlib
 import json
 import os
 import time
@@ -58,6 +59,10 @@ TOOLS = [
     _fn("flag_for_human", "Leave the credit for a person, with what you found. Ends the task.", {
         "reason": {"type": "string"}}, ["reason"]),
 ]
+
+# Fingerprint of everything the model is told. Stored with every eval row, so a result can be tied to the exact prompt,
+# and so it is visible whether the prompt changed after an eval set was written.
+PROMPT_SHA = hashlib.sha256((SYSTEM + json.dumps(TOOLS, sort_keys=True)).encode()).hexdigest()[:12]
 
 
 # ---- validation (the agent cannot get past this) ----------------------------------------------------------------

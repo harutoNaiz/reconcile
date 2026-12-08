@@ -11,3 +11,7 @@ jobs:
       - run: pip install pytest
       - run: python -m pytest -q
       - run: python -m reconcile demo --out /tmp/demo
+      - name: rules never propose a wrong allocation on the eval seeds
+        env:
+          RECONCILE_EVALS: /tmp/evals
+        run: python -m reconcile eval --model baseline:rules-only --seeds 1 2 3 4 5 --max-wrong 0

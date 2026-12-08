@@ -114,6 +114,7 @@ def test_provider_error_is_recorded_not_raised():
 
 
 def test_memory_guard():
+    pytest.importorskip("psutil")
     with pytest.raises(LowMemory):
         check_memory(10 ** 6)
 

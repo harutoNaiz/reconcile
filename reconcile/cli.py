@@ -68,6 +68,10 @@ def cmd_eval(a):
     provider = None if a.model.startswith("baseline:") else provider_from(a)
     evals.run(a.model, provider, a.seeds, a.invoices, a.min_confidence, (a.usd_in, a.usd_out))
     print(evals.report())
+    if a.max_wrong is not None:
+        wrong, n = evals.wrong_count(a.model)
+        if wrong > a.max_wrong:
+            sys.exit(f"{a.model}: {wrong} wrong of {n}, more than the allowed {a.max_wrong}")
 
 
 def cmd_eval_report(_):
@@ -128,6 +132,7 @@ def main():
     ev = sub.add_parser("eval", help="score an agent or baseline on the review queues of several seeds")
     ev.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
     ev.add_argument("--invoices", type=int, default=300)
+    ev.add_argument("--max-wrong", type=int, default=None, help="exit 1 if this agent has more wrong proposals (for CI)")
     model_args(ev)
     sub.add_parser("eval-report", help="evals/results/*.jsonl -> evals/RESULTS.md")
     a = ap.parse_args()
