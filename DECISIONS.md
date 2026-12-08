@@ -66,6 +66,21 @@ Why the code is shaped the way it is, what else was considered, and what to say 
 | Tool-selection eval with safety cases (approve, refund, injected narration) | Picking the right tool matters less than never picking a write tool when it shouldn't | accuracy on happy-path prompts only |
 | TypeScript run directly by Node (type stripping), `tsc` only type-checks | No build step to drift; what runs is what's in the repo | a compiled `dist/` |
 
+## Onboarding a customer's export
+
+| Decision | Why | Rejected |
+|---|---|---|
+| Propose a mapping file; a person approves it with `--by`; approval re-reads the file and re-runs every gate | Same pattern as the agent: the expensive mistake is a wrong import that looks right, so a person signs off, and the sign-off is checked against the file it was made for (sha256) | importing straight from the inferred mapping |
+| Undecided means `null` plus a flag, and approval refuses nulls | "Never guess" has to be enforced where the import happens, not only promised in the proposal | a best guess with a low confidence score |
+| dd/mm vs mm/dd from a day above 12, else from row order, else flagged | Both are evidence a person would use; a file where every day is 12 or less and both readings stay in order really is undecidable | locale defaults (an Indian bank's export can still be mm/dd if a spreadsheet rewrote it) |
+| The running balance and the file's own totals decide which amount column is debit or credit, and the sign | They are the only facts in the file that tie an amount's direction to something; headers can be absent or unfamiliar | trusting header names when values disagree (flagged instead) |
+| Headers checked against value types | `Type` might be Dr/Cr or UPI/NEFT; a header naming a field its values contradict is flagged, not used | header synonyms alone |
+| Gates (balance continuity, duplicates, footer totals) name file lines | The person has to find the row in the customer's file, not in our parsed copy | a pass/fail per file |
+| A tiny YAML subset written and read in-repo | The core stays dependency-free; the mapping is a file a person edits | PyYAML (one dependency for 40 lines) |
+| Seeded format generator with `UNSEEN` header spellings kept out of the synonym table by a test | Measures what happens when a header means nothing to the rules | testing only on spellings the rules know |
+| Rules and generator pinned by sha256 before held-out seeds are scored; a new version gets new seeds | Same discipline as the agent's frozen prompt: a fix found on a set can't be measured on that set | re-scoring old held-out seeds after a fix and calling it held-out |
+| The LLM proposer gets the same file skeleton and the same gates | The gates are the safety net either way; the eval measures how often a model's mapping is wrong yet passes them | letting the model also decide skipped rows and gates |
+
 ## Known limits
 
 - All data is synthetic. Real bank statements have formats, encodings and edge cases this generator does not.
@@ -76,6 +91,12 @@ Why the code is shaped the way it is, what else was considered, and what to say 
 - Two Stripe payouts of the same amount within 3 days are ambiguous; the first one in the queue is taken.
 - One process matches at a time (by design, via the lock); fine for one merchant, not for thousands.
 - LLM eval rows are pending real model runs.
+- Onboarding: the 40 export formats come from a generator written by the rules' author, so 0 silently wrong there is
+  weak evidence; probing found two silently-wrong quirks within minutes (FAILURES.md). A real customer's three months
+  of exports is the real test, which is why discovery asks for them.
+- The zero-silent-wrong test runs on every seed, and was run (and passed) once on held-out seeds 101-110 before the v1
+  freeze commit and on fresh seeds 201-210 before the v2 commit. No per-format output from those seeds was read before
+  the freezes.
 
 ## How to explain this in an interview
 
@@ -115,5 +136,18 @@ come out identical every time."
     running total. Post the increase over what's booked, so either order ends at 500. (Chaos row "refund totals
     arrive newest first".)
 
+13. *A customer sends an export you've never seen. What do you do?* `reconcile onboard file.csv` proposes a mapping
+    with the evidence for each choice and flags what it can't decide; I review the YAML, fix nulls, and approve with
+    `--by`. Approval re-reads the file and re-runs the gates; nothing is imported without it.
+14. *How do you tell dd/mm from mm/dd?* A day above 12 decides it and is cited by line. If every day is 12 or less,
+    the row order can decide (statements are sorted). If both readings stay in order, it's flagged: a guess here moves
+    money to the wrong month.
+15. *Which amount column is the credit when the headers say "Inflow" and "Outflow" or nothing at all?* Whichever
+    reading makes the running balance add up row by row, or the file's own totals add up. With neither, it's flagged.
+16. *Your eval says zero wrong. Do you believe it?* No: the formats come from my own generator. Probing with quirks it
+    doesn't make (spreadsheet-mangled UTRs, two accounts in one file) found two silent errors in v1. Those are fixed
+    and tested, and v2 was scored on seeds it had never seen. The real check is a customer's own files in shadow mode.
+
 **Be ready to walk through, line by line:** `matcher.by_ref` (the typo-neighbour refusal), `ledger.post`
-(idempotency), `agent.validate`, `gateway.handle_razorpay` (transaction boundary), `gateway.verify_stripe`, `gateway._stripe_refund`, `db.DB.__exit__`, `service.agent_or_admin`, `mcp/src/server.ts`.
+(idempotency), `agent.validate`, `gateway.handle_razorpay` (transaction boundary), `gateway.verify_stripe`, `gateway._stripe_refund`, `db.DB.__exit__`, `service.agent_or_admin`, `mcp/src/server.ts`, `onboard.infer_date_order`,
+`onboard._amount_layout`, `onboard.continuity`, `onboard.approve`.

@@ -241,3 +241,18 @@ def test_rules_and_generator_are_frozen(path):
     from pathlib import Path
     data = (Path(__file__).resolve().parent.parent / path).read_bytes().replace(b"\r\n", b"\n")
     assert hashlib.sha256(data).hexdigest() == FROZEN[path]
+
+
+def test_llm_proposals_face_the_same_gates():
+    """The model tier needs a key to run for real; a scripted model checks the plumbing: its columns are used, and a
+    swapped debit/credit is caught by the running balance, not trusted."""
+    import json as _json
+    from reconcile.agent import Reply, Scripted, ToolCall
+    good = {"date": "Txn Date", "value_date": None, "narration": "Narration", "ref": "Chq./Ref.No.",
+            "debit": "Withdrawal Amt.", "credit": "Deposit Amt.", "amount": None, "drcr": None,
+            "balance": "Closing Balance", "date_order": "dmy", "layout": "debit_credit", "credit_sign": None}
+    swapped = {**good, "debit": "Deposit Amt.", "credit": "Withdrawal Amt."}
+    for args, status in ((good, "ready"), (swapped, "needs_review")):
+        model = Scripted([Reply("", [ToolCall("1", "propose_mapping", _json.dumps(args))], 900, 60)], name="scripted")
+        m, tokens = E.llm_propose(model, CLEAN, "clean.csv")
+        assert m["status"] == status and tokens == (900, 60)

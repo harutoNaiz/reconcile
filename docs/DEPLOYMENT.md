@@ -17,6 +17,8 @@ Questions, and why each matters:
 | Question | Why it matters |
 |---|---|
 | Walk me through last Tuesday's reconciliation, screen by screen. | The real process, not the documented one. Where they copy-paste is where the time goes. |
+| Send me the raw export from each bank account, three months, exactly as downloaded. Has anyone opened and re-saved them in a spreadsheet? | `reconcile onboard <file>` proposes a mapping for each; whatever it flags is the list of questions for this customer. A re-saved file may have mangled references (`6.12346E+11`) and needs a fresh download. |
+| Are dates in these files day-first? Does any export put two accounts in one file, or print the balance only once a day? | The three quirks onboarding can't always settle from the file alone (FAILURES.md). |
 | Which payments take longest to place, and why? | Tells me which rules and kinds matter here (retainers? TDS? payers under a parent company's name?). |
 | How do customers write references, if at all? Show me 50 real narrations. | Sets the reference patterns. Co-operative bank narrations are often truncated at 30-40 characters. |
 | Do customers deduct TDS? At which rates? Who tracks Form 16A? | TDS short-payments are a separate account and a separate follow-up, not a part payment. |
@@ -33,7 +35,7 @@ months of real statements and invoices to replay.
 
 | Their source | Format quirks to expect | Into reconcile |
 |---|---|---|
-| Bank A statement (CSV/XLS export) | Indian number grouping, DD/MM/YYYY, debit and credit in separate columns, header rows above the table | `bank_lines` (credits only), UTR as the key |
+| Bank A statement (CSV/XLS export) | Indian number grouping, DD/MM/YYYY, debit and credit in separate columns, header rows above the table | `reconcile onboard` → reviewed mapping → `approve --by` → `bank_lines` (credits only), UTR as the key. *Measured on synthetic formats:* 0 of 40 wrong and silently accepted, 40% sent to a person ([evals/ONBOARDING.md](../evals/ONBOARDING.md)) |
 | Co-operative bank (PDF only) | Narration truncated, no UTR on some lines | needs a parser; without a UTR the key is date + amount + narration hash, and is flagged as weaker |
 | Gateway | Webhooks (`payment.captured`, `settlement.processed`), settlement reports | `gateway_payments`, `settlements`, `gateway_clearing` |
 | Invoices from the accounting system | Customer names differ from bank names ("Sri Balaji Traders" vs "S B TRADERS") | `invoices`, plus an alias table per customer built during shadow mode |

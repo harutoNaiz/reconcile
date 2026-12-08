@@ -16,6 +16,10 @@ jobs:
         env:
           RECONCILE_EVALS: /tmp/evals
         run: python -m reconcile eval --model baseline:rules-only --seeds 1 2 3 4 5 --max-wrong 0
+      - name: onboarding never marks a wrong mapping ready, and reproduces the committed results
+        run: |
+          python -m reconcile onboard-eval --max-silent-wrong 0
+          git diff --exit-code evals/ONBOARDING.md evals/results/onboard_baseline_rules.jsonl
 
   postgres:
     runs-on: ubuntu-latest

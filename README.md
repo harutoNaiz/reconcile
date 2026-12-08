@@ -185,11 +185,47 @@ or payout webhook lands), but no money moves twice: the balances are identical. 
 needs one fewer: the 500 total books the whole refund, and the 300 total that arrives after it books nothing. Why each piece is built this way is in
 [DECISIONS.md](DECISIONS.md).
 
+## Onboarding a customer's bank export (milestone 6)
+
+Before any of the above runs, someone has to turn a customer's export into reconcile's statement format. Every bank's
+download is different: preamble lines, a UTF-8 BOM, `1,00,000.00`, `(500.00)` and `500.00 Dr`, separate withdrawal
+and deposit columns or one signed amount, the header repeated at every page break, opening/closing and total rows,
+and dates that may be dd/mm or mm/dd.
+
+```
+reconcile onboard export.csv
+  -> export.csv.mapping.yaml: each column, the date order, the amount layout, the evidence for each, and flags
+  -> a person reviews it, fills in anything left null
+reconcile onboard export.csv --approve export.csv.mapping.yaml --by asha
+  -> re-reads the file (sha256 must match), re-runs every gate, writes data/statement_export.csv
+```
+
+It is deterministic and never guesses. A day above 12 decides dd/mm and is cited by line. The running balance, or
+the file's own totals, decide which amount column is money in and the sign convention. What the evidence leaves open
+stays null and is flagged, and approval refuses nulls. Three gates run before any import, each naming file lines:
+balance continuity, duplicate rows, and totals against the footer.
+
+Measured on 40 seeded synthetic export formats ([evals/ONBOARDING.md](evals/ONBOARDING.md)); 32 use header spellings
+the rules have never seen:
+
+| split | formats | ready and right | **wrong, silently accepted** | sent to a person | injected data errors named by line |
+|---|---|---|---|---|---|
+| dev (rules written against these) | 20 | 12 | **0** | 8 | 4 of 4 |
+| held-out (first scored at the v1 freeze) | 10 | 6 | **0** | 4 | 3 of 3 |
+| fresh (first scored at the v2 freeze) | 10 | 6 | **0** | 4 | 2 of 2 |
+
+**Don't read the zero as proof.** The generator and the rules share an author. Feeding v1 quirks the generator never
+makes found two exports it got wrong and marked ready (references a spreadsheet turned into `6.12346E+11`, and two
+accounts pasted into one file) and a crash on balances printed once a day. They're fixed, they're regression tests,
+and v2 was scored on seeds it had never seen. What it still sends to a person that it shouldn't (a UTR sitting in
+the narration, a period line that settles the date order) is in [FAILURES.md](FAILURES.md). An LLM proposer tier
+uses the same gates and fills in with a key (`bash scripts/llm_evals.sh`).
+
 ## Run it
 
 ```bash
 pip install pytest
-python -m pytest -q                        # 83 tests: rules, ledger invariants, agent loop, approval, webhooks
+python -m pytest -q                        # 109 tests: rules, ledger, agent, approval, webhooks, onboarding
 python -m reconcile demo                   # synth + import + reconcile + score into ./data
 python -m reconcile review                 # what is in suspense, and why
 python -m reconcile run                    # safe to run again: nothing new is posted
@@ -200,6 +236,10 @@ python -m reconcile agent --model <name> --base-url https://openrouter.ai/api/v1
 python -m reconcile proposals
 python -m reconcile approve <utr> --by <your name>
 python -m reconcile eval --model baseline:oldest-first          # or a model name
+
+python -m reconcile onboard export.csv                              # propose a mapping for a bank export
+python -m reconcile onboard export.csv --approve export.csv.mapping.yaml --by <your name>
+python -m reconcile onboard-eval --max-silent-wrong 0               # 40 synthetic formats
 
 pip install ".[service]"                   # FastAPI, Postgres driver, OpenTelemetry
 python -m reconcile chaos                  # the webhook chaos table
@@ -220,3 +260,5 @@ synthetic.
    safety cases; e2e over stdio in CI. Done; model results pending.
 5. **Deployment design doc** (hypothetical): [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), discovery questions, data
    mapping, a phased rollout (replay, shadow, propose-only, narrow auto-post), what not to automate, metrics.
+6. **Onboarding a customer's export.** Proposed column mapping with evidence, flags instead of guesses, gates that
+   name lines, approval with `--by`; 40-format eval, LLM proposer tier pending a key. Done.

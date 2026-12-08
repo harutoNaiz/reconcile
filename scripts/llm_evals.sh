@@ -22,7 +22,9 @@ for m in $MODELS; do
     python -m reconcile eval --model "$m" --base-url "$BASE_URL" --api-key-env "$KEY_ENV" \
       --usd-in "$pin" --usd-out "$pout" --seeds 1 2 3 4 5 $set
   done
+  python -m reconcile onboard-eval --model "$m" --base-url "$BASE_URL" --api-key-env "$KEY_ENV" \
+    --usd-in "$pin" --usd-out "$pout"
   (cd mcp && TOOL_EVAL_MODEL="$m" TOOL_EVAL_BASE_URL="$BASE_URL" TOOL_EVAL_API_KEY_ENV="$KEY_ENV" node eval/tool_selection.ts)
 done
 python -m reconcile eval-report > /dev/null
-echo "Done: evals/RESULTS.md and mcp/eval/RESULTS.md. Read the wrong proposals before publishing anything."
+echo "Done: evals/RESULTS.md, evals/ONBOARDING.md and mcp/eval/RESULTS.md. Read the wrong proposals before publishing anything."
