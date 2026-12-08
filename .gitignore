@@ -1,7 +1,9 @@
 *.db
+*.egg-info/
 *.key
 *.pyc
 .env
 .pytest_cache/
 __pycache__/
+build/
 data/
