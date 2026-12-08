@@ -4,7 +4,7 @@
   "description": "MCP server for reconcile: read tools plus propose_allocation; approval is deliberately not a tool",
   "scripts": {
     "start": "node src/server.ts",
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.ts\"",
     "typecheck": "tsc -p .",
     "eval:tools": "node eval/tool_selection.ts"
   },
@@ -20,6 +20,6 @@
   },
   "private": true,
   "engines": {
-    "node": ">=23.6"
+    "node": ">=24.2"
   }
 }

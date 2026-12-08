@@ -25,7 +25,7 @@ every reason so the model can fix the proposal or flag the credit.
 
 ## Run it
 
-Needs Node 23.6+ (runs the TypeScript directly; no build step) and a running reconcile service.
+Needs Node 24.2+ (runs the TypeScript directly; no build step) and a running reconcile service.
 
 ```bash
 npm install
