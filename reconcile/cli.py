@@ -124,7 +124,7 @@ def cmd_onboard(a):
 
 def cmd_onboard_eval(a):
     from . import onboard_eval as E
-    seeds = {"dev": E.DEV, "heldout": E.HELDOUT, "all": E.DEV + E.HELDOUT}[a.split]
+    seeds = {"dev": E.DEV, "heldout": E.HELDOUT, "fresh": E.FRESH, "all": E.DEV + E.HELDOUT + E.FRESH}[a.split]
     if a.model == "baseline:rules":
         rows = E.run("baseline:rules", None, seeds)
     else:
@@ -203,7 +203,7 @@ def main():
     ob.add_argument("--waive", nargs="*", help="gates a person checked and accepts as failing")
     ob.add_argument("--out", default="data", help="where the approved statement_<name>.csv goes")
     oe = sub.add_parser("onboard-eval", help="score mapping proposals on seeded synthetic export formats")
-    oe.add_argument("--split", choices=("dev", "heldout", "all"), default="all")
+    oe.add_argument("--split", choices=("dev", "heldout", "fresh", "all"), default="all")
     oe.add_argument("--max-silent-wrong", type=int, default=None, help="exit 1 above this many (for CI)")
     model_args(oe, required=False)
     oe.set_defaults(model="baseline:rules")

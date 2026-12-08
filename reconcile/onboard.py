@@ -392,18 +392,27 @@ def _amounts(row, cols, amt, dec):
 
 
 # ---- evidence -----------------------------------------------------------------------------------------------------
-def continuity(txns: list):
-    """(share of consecutive rows whose balance moves by exactly that row's amount, direction, failing lines)."""
-    pairs = len(txns) - 1
-    if pairs < 1 or any(t.balance is None for t in txns):
-        return 0.0, None, []
-    asc = [txns[i].line for i in range(1, len(txns))
-           if txns[i].balance - txns[i - 1].balance != txns[i].credit - txns[i].debit]
-    desc = [txns[i - 1].line for i in range(1, len(txns))
-            if txns[i - 1].balance - txns[i].balance != txns[i - 1].credit - txns[i - 1].debit]
-    if len(asc) <= len(desc):
-        return 1 - len(asc) / pairs, "oldest_first", asc
-    return 1 - len(desc) / pairs, "newest_first", desc
+def continuity(txns: list, direction=None):
+    """Does each printed balance equal the previous printed balance plus the rows in between? Rows with no balance
+    (some banks print one per day) carry their amounts forward to the next printed balance.
+    -> (share of checks that agree or None if fewer than two balances, direction, failing lines, number of checks)"""
+    def walk(seq):
+        bad, checks, last, acc = [], 0, None, 0
+        for t in seq:
+            acc += t.credit - t.debit
+            if t.balance is None:
+                continue
+            if last is not None:
+                checks += 1
+                if last + acc != t.balance:
+                    bad.append(t.line)
+            last, acc = t.balance, 0
+        return bad, checks
+    runs = {"oldest_first": walk(txns), "newest_first": walk(list(reversed(txns)))}
+    if direction not in runs:
+        direction = min(runs, key=lambda k: len(runs[k][0]))
+    bad, checks = runs[direction]
+    return (1 - len(bad) / checks if checks else None), direction, sorted(bad), checks
 
 
 def footer_agrees(p: Parsed):
@@ -641,6 +650,12 @@ def propose(data: bytes, source: str = "export.csv") -> dict:
         flag("no_ref_column", "no reference/UTR column: the import key becomes date + amount + narration, which "
                               "can't tell two identical payments on one day apart")
 
+    if "ref" in assigned:
+        sci = [ln for ln, r in data_rows if re.fullmatch(r"\d(\.\d+)?E\+\d+", _cell(r, assigned["ref"]), re.I)]
+        if sci:
+            flag("ref_mangled", "references look like spreadsheet scientific notation (6.12346E+11): the digits are "
+                                "lost; export the file again with that column as text", sci)
+
     # 3. dates
     if "date" in assigned:
         vals = [(ln, _cell(r, assigned["date"])) for ln, r in data_rows if date_style(_cell(r, assigned["date"]))]
@@ -657,6 +672,10 @@ def propose(data: bytes, source: str = "export.csv") -> dict:
     if m["date_order"] and m["amounts"]["layout"] and "date" in assigned:
         p = parse(line_rows, m)
         m["skipped"] = p.skipped
+        again = [s["line"] for s in p.skipped if s["why"] == "repeated header"]
+        if again and not m["columns"]["balance"]:
+            flag("repeated_header_unverified", "the header repeats mid-file and there's no balance column to show the "
+                 "rows after it are the same account (a page break, or a second account's table?)", again)
         if p.unrecognised:
             flag("unrecognised_rows", f"{len(p.unrecognised)} rows are neither transactions nor known balance/total "
                                       "rows (multi-line narration? a second table?)", p.unrecognised)
@@ -664,7 +683,7 @@ def propose(data: bytes, source: str = "export.csv") -> dict:
             ds = [t.date for t in p.txns]
             by_date = ("oldest_first" if all(a <= b for a, b in zip(ds, ds[1:])) else
                        "newest_first" if all(a >= b for a, b in zip(ds, ds[1:])) else None)
-            _, by_bal, _ = continuity(p.txns)
+            _, by_bal, _, _ = continuity(p.txns)
             m["row_order"] = by_date or by_bal
         m["gates"] = gates(p, m["row_order"])
     if not m["flags"] and m["gates"] and all(g["ok"] for g in m["gates"]):
@@ -718,8 +737,8 @@ def _amount_layout(m, cols, assigned, source_of, headers, line_rows, flag):
             continue
         cont = None
         if "balance" in rv:
-            _, _, bad = continuity(p.txns)
-            cont = len(bad) <= max(1, (len(p.txns) - 1) // 10) and (len(p.txns) - 1 - len(bad)) / max(1, len(p.txns) - 1)
+            share, _, bad, checks = continuity(p.txns)
+            cont = bool(checks) and len(bad) <= max(1, checks // 10) and share
         foot = footer_agrees(p)
         headers_agree = all(source_of.get(f) != "header" or assigned[f] == j for f, j in rv.items())
         scored.append({"roles": rv, "layout": layout, "sign": sign, "cont": cont, "foot": foot,
@@ -762,7 +781,7 @@ def _amount_layout(m, cols, assigned, source_of, headers, line_rows, flag):
     if "balance" in fixed:
         flag("balance_breaks", "the balance column doesn't follow from the amounts under any reading")
         return
-    if any(s["layout"] == "signed" for s in scored):
+    if len(unknown) < 2 and any(s["layout"] == "signed" for s in scored):
         flag("sign_unconfirmed", "one signed amount column and no balance or totals to tell whether minus means "
                                  "money out or money in")
     else:
@@ -798,23 +817,27 @@ def _choose(m, s, headers, why):
 def gates(p: Parsed, row_order) -> list:
     out = []
     if any(t.balance is not None for t in p.txns):
-        cont, direction, bad = continuity(p.txns)
-        if row_order and direction != row_order and len(p.txns) > 1:
-            pairs = len(p.txns) - 1
-            bad = ([p.txns[i].line for i in range(1, len(p.txns))
-                    if p.txns[i].balance - p.txns[i - 1].balance != p.txns[i].credit - p.txns[i].debit]
-                   if row_order == "oldest_first" else
-                   [p.txns[i - 1].line for i in range(1, len(p.txns))
-                    if p.txns[i - 1].balance - p.txns[i].balance != p.txns[i - 1].credit - p.txns[i - 1].debit])
-            cont = 1 - len(bad) / pairs
-        first, last = (p.txns[0], p.txns[-1]) if row_order != "newest_first" else (p.txns[-1], p.txns[0])
-        if p.opening and first.balance != p.opening[1] + first.credit - first.debit:
-            bad.append(first.line)
-        if p.closing and last.balance != p.closing[1]:
-            bad.append(p.closing[0])
-        out.append({"gate": "balance_continuity", "ok": not bad, "lines": sorted(set(bad)),
-                    "message": "every balance equals the previous one plus this row's amount" if not bad else
-                    f"balance doesn't follow from the previous row on {len(set(bad))} line(s)"})
+        _, direction, bad, checks = continuity(p.txns, row_order)
+        chron = p.txns if direction == "oldest_first" else list(reversed(p.txns))
+        if p.opening:
+            acc = p.opening[1]
+            for t in chron:
+                acc += t.credit - t.debit
+                if t.balance is not None:
+                    checks += 1
+                    if acc != t.balance:
+                        bad.append(t.line)
+                    break
+        if p.closing:
+            last = max((k for k, t in enumerate(chron) if t.balance is not None))
+            checks += 1
+            if chron[last].balance + sum(t.credit - t.debit for t in chron[last + 1:]) != p.closing[1]:
+                bad.append(p.closing[0])
+        bad = sorted(set(bad))
+        out.append({"gate": "balance_continuity", "ok": bool(checks) and not bad, "lines": bad,
+                    "message": "fewer than two balances in the file: continuity can't be checked" if not checks else
+                    f"every printed balance follows from the rows before it ({checks} checks)" if not bad else
+                    f"balance doesn't follow from the rows before it on {len(bad)} line(s)"})
     seen, dupes = {}, []
     for t in p.txns:
         k = (t.date, t.ref, t.debit, t.credit, t.narration, t.balance)

@@ -179,14 +179,59 @@ def test_generator_is_deterministic():
 
 def test_no_format_is_silently_wrong(tmp_path, monkeypatch):
     monkeypatch.setattr(E, "RESULTS", tmp_path)
-    rows = E.run("baseline:rules", seeds=E.DEV)  # held-out joins after the freeze commit
+    rows = E.run("baseline:rules")
     assert sum(r["silent_wrong"] for r in rows) == 0
     assert all(r["injected_named"] for r in rows if r["injected"]) and not any(r["false_alarm"] for r in rows)
 
 
-# Frozen before the held-out formats (seeds 101-110) were first scored: the rules and the generator that makes the
-# formats. Changing either would let the held-out set leak into the method; a new version needs new held-out seeds.
-FROZEN = {"reconcile/onboard.py": "3746157a319b47a703591974eefdd9d5701210d8045bc5597bf0cdd19e93c221",
+
+# ---- found by probing the frozen v1 rules with quirks the generator never makes (FAILURES.md); fixed in v2 ---------
+PROBE = ["Date,Narration,UTR No,Debit,Credit,Balance",
+         "11/10/2026,UPI/CR/612345678901/ASHA TRADERS,612345678901,,900.00,1900.00",
+         "13/10/2026,ATM WDL CAMP,712345678901,200.00,,1700.00",
+         "15/10/2026,NEFT-HDFCR1-KAVERI TEXTILES,812345678901,,300.00,2000.00",
+         "19/10/2026,BANK CHARGES,912345678901,10.00,,1990.00"]
+
+
+def test_spreadsheet_mangled_references_are_flagged():
+    sci = [r.replace(r.split(",")[2], f"{r.split(',')[2][0]}.12346E+11") if i else r for i, r in enumerate(PROBE)]
+    m = O.propose(csv(*sci))
+    assert "ref_mangled" in codes(m) and m["status"] == "needs_review"
+
+
+def test_a_second_table_with_nothing_to_prove_same_account_is_flagged():
+    nb = [",".join(r.split(",")[:5]) for r in PROBE]
+    m = O.propose(csv(*nb, "", nb[0], "21/10/2026,UPI/CR/111111111111/X,111111111111,,50.00",
+                      "22/10/2026,ATM,222222222222,20.00,"))
+    assert "repeated_header_unverified" in codes(m) and m["status"] == "needs_review"
+
+
+DAY_END = ["Date,Narration,UTR No,Amount,Dr/Cr,Balance",
+           "11/10/2026,UPI/CR/612345678901/ASHA TRADERS,612345678901,900.00,CR,",
+           "11/10/2026,UPI/CR/512345678901/NILGIRI FOODS,512345678901,100.00,CR,2000.00",
+           "13/10/2026,ATM WDL CAMP,712345678901,200.00,DR,1800.00",
+           "15/10/2026,NEFT-HDFCR1-KAVERI TEXTILES,812345678901,300.00,CR,",
+           "19/10/2026,BANK CHARGES,912345678901,10.00,DR,2090.00"]
+
+
+def test_balances_printed_once_a_day_carry_forward():
+    m = O.propose(csv(*DAY_END))
+    g = next(g for g in m["gates"] if g["gate"] == "balance_continuity")
+    assert g["ok"] and m["status"] == "ready"
+    m = O.propose(csv(*DAY_END[:-1], DAY_END[-1].replace("2090.00", "9999.00")))
+    g = next(g for g in m["gates"] if g["gate"] == "balance_continuity")
+    assert not g["ok"] and g["lines"] == [6]
+
+
+def test_one_balance_is_not_a_continuity_check():
+    rows = [r if i in (0, 3) else r.rsplit(",", 1)[0] + "," for i, r in enumerate(DAY_END)]
+    m = O.propose(csv(*rows))
+    g = next(g for g in m["gates"] if g["gate"] == "balance_continuity")
+    assert not g["ok"] and "can't be checked" in g["message"]
+
+# The rules and the generator, pinned. v1 (77e5d18) was frozen before held-out seeds 101-110 were first scored; v2 (the
+# fixes above) before fresh seeds 201-210 were. A new version of the rules needs new seeds it hasn't been scored on.
+FROZEN = {"reconcile/onboard.py": "b54ed23785f2d901728bf9b2e3b4978033172b7d29da999152047419b17e97f3",
           "reconcile/onboard_synth.py": "4cf9680796cffdcaf29d3a5b471d32099095ef079dac1f719d7f1416c2ca8427"}
 
 
