@@ -124,7 +124,8 @@ stores the fingerprint). Two kinds were written only after that commit and are o
 retainer months out of three open). Since the prompt never saw them, they test whether the agent generalises or only
 fits the cases its author had in mind. CI fails the build if the rules-only baseline is ever wrong on the eval seeds.
 
-LLM results: pending. The development laptop (7 GB RAM) cannot run a local model with enough headroom at the moment;
+LLM results: pending. `scripts/llm_evals.sh` runs every model-dependent eval (dev and held-out sets, the MCP
+tool-selection eval) once a hosted key is set in the environment. The development laptop (7 GB RAM) cannot run a local model with enough headroom at the moment;
 the table will be filled with real runs, not estimates.
 
 ## The service: gateway webhooks, Postgres, tracing (milestone 3)
