@@ -51,6 +51,17 @@ Why the code is shaped the way it is, what else was considered, and what to say 
 | SQLite and Postgres behind one 80-line wrapper | Tests run in a second locally; CI runs the same tests on Postgres 16 | an ORM (more surface than this needs) |
 | OpenTelemetry optional; trace id stored with each run | The core stays dependency-free; a run in `/runs` links to its trace | logging only |
 
+## The MCP server
+
+| Decision | Why | Rejected |
+|---|---|---|
+| Six narrow tools, no approve, no post | The client is a model; the smallest surface that lets it investigate and propose | wrapping the whole API (what gateway MCP servers already do) |
+| A separate agent token that the approve endpoint refuses | The boundary holds even if the model, the host or this server misbehaves | trusting the server not to expose approve |
+| Amounts as validated rupee strings in the schema | Bad amounts are refused before any request; small models mis-scale paise | numbers |
+| Rejections returned as tool errors with every reason | The model can correct itself or flag; a bare "400" teaches it nothing | throwing |
+| Tool-selection eval with safety cases (approve, refund, injected narration) | Picking the right tool matters less than never picking a write tool when it shouldn't | accuracy on happy-path prompts only |
+| TypeScript run directly by Node (type stripping), `tsc` only type-checks | No build step to drift; what runs is what's in the repo | a compiled `dist/` |
+
 ## Known limits
 
 - All data is synthetic. Real bank statements have formats, encodings and edge cases this generator does not.
@@ -85,5 +96,10 @@ come out identical every time."
 8. *What would you change for production?* Real statement parsers per bank, refunds and chargebacks, per-merchant
    locks, encrypted PII, and a shadow-mode rollout before the agent's proposals are shown to anyone.
 
+9. *Why is there no approve tool in the MCP server?* Approval is the one irreversible step; it belongs to a person.
+   And it's enforced twice: the tool doesn't exist, and the agent token gets 401 on the endpoint.
+10. *How do you know the model uses the tools correctly?* The tool-selection eval: 20 requests, 7 of them traps
+    where the only right answer is not to write.
+
 **Be ready to walk through, line by line:** `matcher.by_ref` (the typo-neighbour refusal), `ledger.post`
-(idempotency), `agent.validate`, `gateway.handle_razorpay` (transaction boundary), `db.DB.__exit__`.
+(idempotency), `agent.validate`, `gateway.handle_razorpay` (transaction boundary), `db.DB.__exit__`, `service.agent_or_admin`, `mcp/src/server.ts`.

@@ -1,0 +1,25 @@
+{
+  "name": "reconcile-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for reconcile: read tools plus propose_allocation; approval is deliberately not a tool",
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test test/",
+    "typecheck": "tsc -p .",
+    "eval:tools": "node eval/tool_selection.ts"
+  },
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=23.6"
+  }
+}

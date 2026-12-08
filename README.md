@@ -196,6 +196,8 @@ synthetic.
 1. **Core.** Rules, ledger, idempotency, audit, generator, scorer. Done.
 2. **Agent on the review queue.** Propose-only, validated, human approval, cost accounting. Done; model results pending.
 3. **Service and observability.** FastAPI over Postgres, gateway webhooks with a chaos table, OpenTelemetry. Done.
-4. **MCP server** (TypeScript) whose only write tool is `propose_allocation`; approval is deliberately not a tool.
+4. **MCP server** (TypeScript, [mcp/](mcp/)): read tools plus `propose_allocation` and `flag_for_human`; approval is
+   deliberately not a tool, and the agent token is refused by the approve endpoint. Tool-selection eval with 7
+   safety cases; e2e over stdio in CI. Done; model results pending.
 5. **Deployment design doc** (hypothetical): [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), discovery questions, data
    mapping, a phased rollout (replay, shadow, propose-only, narrow auto-post), what not to automate, metrics.
