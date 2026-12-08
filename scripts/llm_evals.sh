@@ -3,15 +3,17 @@
 # The key stays in your environment; this script only passes the variable's NAME.
 #
 #   export OPENROUTER_API_KEY=...            # in your shell, never in a file
-#   MODELS="<small model id> <large model id>" \
-#   PRICES="<in> <out> <in> <out>" \       # USD per 1M tokens for each model, for the cost column
-#   bash scripts/llm_evals.sh
+#   bash scripts/llm_evals.sh                 # picks a small and a frontier model from OpenRouter's live list
+#
+# To choose yourself: MODELS="<id> <id>" PRICES="<in> <out> <in> <out>" (USD per 1M tokens) bash scripts/llm_evals.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${MODELS:?set MODELS to one or more model ids, e.g. two: a small one and a frontier-class one}"
 BASE_URL="${BASE_URL:-https://openrouter.ai/api/v1}"
 KEY_ENV="${KEY_ENV:-OPENROUTER_API_KEY}"
 [ -n "${!KEY_ENV:-}" ] || { echo "set $KEY_ENV in your environment first" >&2; exit 1; }
+if [ -z "${MODELS:-}" ]; then
+  eval "$(python scripts/pick_models.py)"   # sets MODELS and PRICES, writes evals/model_selection.json
+fi
 read -r -a prices <<< "${PRICES:-}"
 i=0
 for m in $MODELS; do

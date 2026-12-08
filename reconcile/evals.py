@@ -140,6 +140,13 @@ def report() -> str:
             out += [f"- **{m}** · seed {r['seed']} · {r['kind']} · `{r['narration'][:50]}`: proposed "
                     f"{r['proposal']}, truth {r['truth']} (confidence {r['confidence']})"
                     for r in [w for w in by[m] if w["grade"] == "wrong"][:10]]
+    sel = ROOT / "model_selection.json"
+    if sel.exists():
+        m = json.loads(sel.read_text(encoding="utf-8"))
+        out += ["", "## How the models were chosen", "", f"From {m['source']} on {m['fetched'][:10]}:", "",
+                m["rule"], ""]
+        out += [f"- {k}: `{m[k]['id']}`, ${m[k]['usd_per_m_in']} in / ${m[k]['usd_per_m_out']} out per 1M tokens, "
+                f"released {m[k]['released']}" for k in ("small", "frontier")]
     text = "\n".join(out) + "\n"
     (ROOT / "RESULTS.md").write_text(text, encoding="utf-8")
     return text
