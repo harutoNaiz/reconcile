@@ -127,11 +127,50 @@ fits the cases its author had in mind. CI fails the build if the rules-only base
 LLM results: pending. The development laptop (7 GB RAM) cannot run a local model with enough headroom at the moment;
 the table will be filled with real runs, not estimates.
 
+## The service: gateway webhooks, Postgres, tracing (milestone 3)
+
+`uvicorn reconcile.service:app` (or `docker compose up`, which adds Postgres) serves:
+
+| Endpoint | What |
+|---|---|
+| `POST /webhooks/razorpay` | gateway events (test-mode shapes): HMAC-SHA256 checked over the raw body, stored by event id |
+| `POST /invoices`, `POST /statements` | CSV in; duplicates by UTR are counted, never stored twice |
+| `POST /runs`, `GET /runs` | reconcile now; past runs with the rules that fired and the trace id |
+| `GET /review-queue`, `GET /proposals`, `POST /proposals/{utr}/approve` | the human side of the agent |
+| `GET /balances`, `GET /` | balances and a small read-only runs page |
+
+Writes need `Authorization: Bearer $RECONCILE_ADMIN_TOKEN`; if that variable is unset, writes are refused rather than
+left open. The webhook is off until `RAZORPAY_WEBHOOK_SECRET` is set.
+
+**Gateway accounting.** A gateway pays the merchant days later, in a settlement, net of its fee and the GST on it.
+So gateway money moves through a clearing account: `payment.captured` debits `gateway_clearing` and credits the
+customer; `settlement.processed` moves the fee and GST out of clearing; the bank credit carrying the settlement's
+UTR clears the rest. Once everything has arrived, `gateway_clearing` is 0.00. If it isn't, the balance is exactly the
+money that is missing.
+
+**Chaos table** (`python -m reconcile chaos`, also run in CI on SQLite and Postgres 16). Delivery is at-least-once,
+so each scenario delivers the same events badly and compares the final books with a clean in-order delivery:
+
+| Scenario | HTTP codes | Entries | Books equal the reference | gateway_clearing | In review | Audit chain |
+|---|---|---|---|---|---|---|
+| in order (reference) | 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| every event delivered 3 times | 200 200 200 200 200 200 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| same payment re-sent under a new event id | 200 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| bank credit before the settlement webhook, payments last | 200 200 200 200 | 7 | yes | 0.00 | 0 | ok |
+| crash mid-transaction, then retry | 500 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| all events replayed after the run | 200 200 200 200 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| one delivery with a bad signature | 401 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| one delivery with a forged body | 401 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+
+The out-of-order case needs one more entry (the bank credit is parked in suspense, then moved when the settlement
+webhook lands), but no money moves twice: the balances are identical. Why each piece is built this way is in
+[DECISIONS.md](DECISIONS.md).
+
 ## Run it
 
 ```bash
 pip install pytest
-python -m pytest -q                        # 54 tests: rules and refusals, ledger invariants, agent loop, approval
+python -m pytest -q                        # 70 tests: rules, ledger invariants, agent loop, approval, webhooks
 python -m reconcile demo                   # synth + import + reconcile + score into ./data
 python -m reconcile review                 # what is in suspense, and why
 python -m reconcile run                    # safe to run again: nothing new is posted
@@ -142,6 +181,11 @@ python -m reconcile agent --model <name> --base-url https://openrouter.ai/api/v1
 python -m reconcile proposals
 python -m reconcile approve <utr> --by <your name>
 python -m reconcile eval --model baseline:oldest-first          # or a model name
+
+pip install ".[service]"                   # FastAPI, Postgres driver, OpenTelemetry
+python -m reconcile chaos                  # the webhook chaos table
+RECONCILE_ADMIN_TOKEN=... RAZORPAY_WEBHOOK_SECRET=... docker compose up --build
+docker compose --profile tracing up        # plus Jaeger on :16686 (set OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318)
 ```
 
 The rules, ledger and evals use only the Python standard library (3.10+). All names, amounts and references are
@@ -151,7 +195,6 @@ synthetic.
 
 1. **Core.** Rules, ledger, idempotency, audit, generator, scorer. Done.
 2. **Agent on the review queue.** Propose-only, validated, human approval, cost accounting. Done; model results pending.
-3. **Service and observability.** FastAPI over Postgres (docker-compose), a trace per reconciliation run
-   (OpenTelemetry), a small runs view.
-4. **Integrations.** Payment-gateway test-mode exports and webhooks as statement sources; an MCP server exposing the
-   reconcile tools.
+3. **Service and observability.** FastAPI over Postgres, gateway webhooks with a chaos table, OpenTelemetry. Done.
+4. **MCP server** (TypeScript) whose only write tool is `propose_allocation`; approval is deliberately not a tool.
+5. **Deployment design doc**: how this would be rolled out for a merchant (shadow mode, then propose-only, then auto).

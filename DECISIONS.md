@@ -1,0 +1,89 @@
+# Decisions
+
+Why the code is shaped the way it is, what else was considered, and what to say about it.
+
+## Money and the ledger
+
+| Decision | Why | Rejected |
+|---|---|---|
+| Amounts are integers in paise (cents for USD) | Floats can't represent 0.10 exactly; sums drift. Integers add exactly. | `float`; `Decimal` everywhere (fine, but slower and easy to mix with floats at the edges) |
+| Parse with `Decimal`, refuse more than 2 decimals | `"1,23,456.50"` from a bank must become exactly 12345650; a third decimal means the input is wrong | silently rounding |
+| Double-entry, signed postings (debit +, credit -) | One invariant checks everything: each entry sums to 0, so the whole ledger sums to 0. Balances per account are a `GROUP BY`. | updating a `balance` column per customer (no history, no invariant) |
+| Unmatched money goes to `suspense`, not nowhere | The bank really received it; the books must show it. Suspense is visible and has to be emptied by a person. | leaving it out of the ledger until someone decides |
+| Idempotency key on every entry (`invoice:<id>`, `bank:<UTR>`, `rzp_payment:<pay_id>`) | Imports, re-runs, webhook retries all become safe: the second attempt finds the key and posts nothing | de-duplicating rows before import (misses re-runs and retries) |
+| `INSERT ... ON CONFLICT DO NOTHING RETURNING id` instead of catching a unique violation | In Postgres a failed statement aborts the whole transaction; ON CONFLICT doesn't fail | try/except around the insert (worked on SQLite, breaks on Postgres) |
+| BIGINT amounts | Postgres INTEGER is 32-bit: 2^31 paise is only ~₹2.1 crore | INTEGER |
+| Hash-chained audit log | Each row hashes the previous one, so editing or deleting a row is detectable by re-walking the chain | plain log table (silently editable) |
+| Advisory locks around a reconcile run and around audit writes | Two runs (or a run and a webhook) matching against the same open balances could both allocate the same money; two audit writers would both chain onto the same row | optimistic retry loops (more code, same result here) |
+
+## Matching
+
+| Decision | Why | Rejected |
+|---|---|---|
+| Ordered deterministic rules first, LLM only on what they refuse | Rules are free, instant and explainable; most credits are boring. The LLM gets the 10-15 % that need judgement. | LLM on every line (cost, latency, and every match is a guess) |
+| Every rule refuses when more than one answer fits | A wrong match is worse than no match: it looks done. A refusal costs a person a minute. | "best guess" scoring (oldest first, highest similarity) |
+| Partial payment refused if a one-typo-away invoice is settled exactly by the amount | `INV-1010` for ₹30,000 when `INV-1001` is exactly ₹30,000 open is more likely a typo than a part payment | trusting the typed reference |
+| Only invoices issued on or before the credit date are candidates | Money cannot pay an invoice that did not exist yet | ignoring dates |
+| TDS recognised at 1/2/10 %, rounded to the rupee, posted to `tds_receivable` | Indian B2B customers withhold TDS and pay the rest; the withheld part is a claim against the government, not a short payment | treating it as a partial payment (leaves a fake balance open forever) |
+| FX within 2 % of that day's rate, difference to `fx_gain_loss` | Bank charges and rate drift make exact matches impossible; the difference is real P&L | exact match only (never matches) |
+
+## The agent
+
+| Decision | Why | Rejected |
+|---|---|---|
+| Propose-only; `approve` is a separate human step that re-validates | "No irreversible action without explicit approval." The books can change between proposal and approval. | letting the agent post above a confidence threshold |
+| Proposals validated by code before they are stored | The model can be wrong or manipulated; arithmetic and existence checks cannot | trusting the model's arithmetic |
+| Amounts as rupee strings at the tool boundary | Small models mis-scale paise (measured in toolcall-lab) | integers in paise |
+| Narration marked as untrusted data | Anyone who sends money writes the narration; it can contain instructions | passing it as plain context |
+| Two no-LLM baselines in the eval | An LLM must beat a 5-line convention to be worth its cost; "oldest first" gets 63 % right but 15 % wrong | comparing only against "rules only" (easy to beat) |
+| Prompt frozen and fingerprinted before held-out kinds were written | The generator, rules and prompt share an author; held-out kinds are the honest check against fitting the prompt to the test | one eval set |
+| OpenAI-compatible provider, key from a named env var, RAM guard for local models | Swap Ollama / OpenRouter / Groq without code changes; no key in any file; a 7 GB laptop must not be taken down by a model | one vendor SDK |
+
+## The service
+
+| Decision | Why | Rejected |
+|---|---|---|
+| Gateway money through a `gateway_clearing` account | Gateway payments reach the bank days later, net of fees. Clearing must end at 0; a non-zero balance is a real discrepancy. | posting gateway payments straight to `bank` (double counts when the settlement arrives) |
+| Event stored by id + posting keyed on the gateway's own ids + one transaction per event | At-least-once delivery: duplicates, re-sends under a new id, crashes half-way and replays all end with the same books | de-dupe by event id only (misses re-sends) |
+| Return 2xx for duplicates | The gateway only needs to stop retrying | 409 (causes retries) |
+| Verify the HMAC over the raw bytes before parsing | The signature covers the exact body; re-serialised JSON would not match | verifying after `json.loads` |
+| Writes need a bearer token; if it is unset, writes are refused | A forgotten env var must close the service, not open it | open-by-default for local convenience |
+| SQLite and Postgres behind one 80-line wrapper | Tests run in a second locally; CI runs the same tests on Postgres 16 | an ORM (more surface than this needs) |
+| OpenTelemetry optional; trace id stored with each run | The core stays dependency-free; a run in `/runs` links to its trace | logging only |
+
+## Known limits
+
+- All data is synthetic. Real bank statements have formats, encodings and edge cases this generator does not.
+- USD invoices can't be part-paid; gateway refunds, chargebacks and partial settlements aren't handled.
+- One process matches at a time (by design, via the lock); fine for one merchant, not for thousands.
+- LLM eval rows are pending real model runs.
+
+## How to explain this in an interview
+
+**60 seconds.** "Reconciliation is matching money that arrived to what was owed. The costly failure isn't an
+unmatched payment, it's a wrong match, because the books look right. So the rules engine refuses whenever two
+answers fit, and the LLM agent only proposes, on the 10-15 % that need judgement; code validates every proposal and a
+person approves before money moves. I measured it: rules post 0 wrong on every seed, and an 'oldest first' convention
+gets 63 % of the hard cases right but 15 % wrong. That's the bar the model has to beat. The service side takes
+gateway webhooks with at-least-once delivery, and I tested duplicates, out-of-order, crashes and replays: the books
+come out identical every time."
+
+**Questions to expect, and the short answer:**
+1. *Why not let the agent post when it's confident?* Confidence is the model's opinion; a wrong posting is real money.
+   The eval shows the cost of a confident wrong answer (oldest-first is "100 % confident").
+2. *How do you know the rules don't post wrong?* Labelled synthetic data, 7 seeds, CI fails if rules-only is ever wrong.
+   And I say plainly the generator and rules share an author; held-out kinds exist for that reason.
+3. *What happens if the same webhook arrives twice? Five times? A day later?* Event id stored; posting keyed on the
+   payment id; one transaction. Show the chaos table.
+4. *What if the process crashes after posting but before responding?* The transaction never committed; the retry
+   posts once. (Scenario "crash mid-transaction, then retry".)
+5. *Why a clearing account?* The gateway's money is in transit, net of fees. Clearing at zero proves every payment
+   was paid out; non-zero tells you exactly how much is missing.
+6. *Why integers?* `0.1 + 0.2 != 0.3`.
+7. *How would you scale it?* Partition by merchant (each has its own books, so the lock is per merchant); move
+   matching to a queue worker; keep idempotency keys, they're what make retries safe at any scale.
+8. *What would you change for production?* Real statement parsers per bank, refunds and chargebacks, per-merchant
+   locks, encrypted PII, and a shadow-mode rollout before the agent's proposals are shown to anyone.
+
+**Be ready to walk through, line by line:** `matcher.by_ref` (the typo-neighbour refusal), `ledger.post`
+(idempotency), `agent.validate`, `gateway.handle_razorpay` (transaction boundary), `db.DB.__exit__`.
