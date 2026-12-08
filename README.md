@@ -197,4 +197,5 @@ synthetic.
 2. **Agent on the review queue.** Propose-only, validated, human approval, cost accounting. Done; model results pending.
 3. **Service and observability.** FastAPI over Postgres, gateway webhooks with a chaos table, OpenTelemetry. Done.
 4. **MCP server** (TypeScript) whose only write tool is `propose_allocation`; approval is deliberately not a tool.
-5. **Deployment design doc**: how this would be rolled out for a merchant (shadow mode, then propose-only, then auto).
+5. **Deployment design doc** (hypothetical): [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), discovery questions, data
+   mapping, a phased rollout (replay, shadow, propose-only, narrow auto-post), what not to automate, metrics.
