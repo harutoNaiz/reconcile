@@ -84,8 +84,61 @@ def cmd_chaos(_):
     print(chaos.render(chaos.run_all()))
 
 
-def model_args(p):
-    p.add_argument("--model", required=True, help="model name, or baseline:rules-only / baseline:oldest-first in eval")
+def cmd_onboard(a):
+    from . import onboard as O
+    src = Path(a.file)
+    data = src.read_bytes()
+    if a.approve:
+        if not a.by:
+            sys.exit("--approve needs --by <who approves> (it goes into the mapping file)")
+        m = O.load_yaml(Path(a.approve).read_text(encoding="utf-8"))
+        try:
+            text, done = O.approve(data, m, a.by, a.waive or ())
+        except O.NotApproved as e:
+            sys.exit("not approved:\n  " + "\n  ".join(e.args[0]))
+        out = Path(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        dest = out / f"statement_{src.stem}.csv"
+        dest.write_text(text, encoding="utf-8")
+        O.write_proposal(done, Path(a.approve))
+        print(f"approved by {done['approved_by']}: {len(text.splitlines()) - 1} credits -> {dest}")
+        print(f"next: reconcile run --data {out}")
+        return
+    m = O.propose(data, src.name)
+    dest = Path(a.mapping) if a.mapping else src.with_name(src.name + ".mapping.yaml")
+    O.write_proposal(m, dest)
+    print(f"{src.name}: {m['status']}  ->  {dest}")
+    for f, c in m["columns"].items():
+        if c:
+            print(f"  {f:11s} <- {c}")
+    print(f"  dates {m['date_order']}, amounts {m['amounts']['layout']}, rows {m['row_order']}")
+    for e in m["evidence"]:
+        print(f"  evidence: {e}")
+    for f in m["flags"]:
+        print(f"  FLAG {f['code']}: {f['message']}" + (f" (lines {f['lines'][:8]})" if f["lines"] else ""))
+    for g in m["gates"]:
+        print(f"  gate {g['gate']}: {'ok' if g['ok'] else 'FAILED'} {g['message']}"
+              + (f" (lines {g['lines'][:8]})" if g["lines"] else ""))
+    print(f"review {dest.name}, then: reconcile onboard {a.file} --approve {dest} --by <name>")
+
+
+def cmd_onboard_eval(a):
+    from . import onboard_eval as E
+    seeds = {"dev": E.DEV, "heldout": E.HELDOUT, "all": E.DEV + E.HELDOUT}[a.split]
+    if a.model == "baseline:rules":
+        rows = E.run("baseline:rules", None, seeds)
+    else:
+        rows = E.run(a.model, provider_from(a), seeds, (a.usd_in, a.usd_out))
+    (E.ROOT / "ONBOARDING.md").write_text(E.report(), encoding="utf-8")
+    silent = sum(r["silent_wrong"] for r in rows)
+    print(f"{a.model}: {len(rows)} formats, {sum(r['status'] == 'ready' for r in rows)} ready, {silent} wrong and "
+          f"silently accepted, {sum(r['status'] != 'ready' for r in rows)} flagged -> {E.ROOT / 'ONBOARDING.md'}")
+    if a.max_silent_wrong is not None and silent > a.max_silent_wrong:
+        sys.exit(f"{silent} formats were wrong and marked ready (allowed: {a.max_silent_wrong})")
+
+
+def model_args(p, required=True):
+    p.add_argument("--model", required=required, help="model name, or baseline:rules-only / baseline:oldest-first in eval")
     p.add_argument("--base-url", default="http://localhost:11434/v1")
     p.add_argument("--api-key-env", default=None, help="NAME of the env var that holds the key (never the key)")
     p.add_argument("--min-free-gb", type=float, default=3.0, help="local models: refuse below this much free RAM")
@@ -142,10 +195,23 @@ def main():
     model_args(ev)
     sub.add_parser("eval-report", help="evals/results/*.jsonl -> evals/RESULTS.md")
     sub.add_parser("chaos", help="webhook chaos scenarios through the HTTP service (needs fastapi, httpx)")
+    ob = sub.add_parser("onboard", help="propose a column mapping for a customer's bank export; approve it with --by")
+    ob.add_argument("file")
+    ob.add_argument("--mapping", help="where to write the proposal (default: <file>.mapping.yaml)")
+    ob.add_argument("--approve", metavar="MAPPING", help="re-check this (reviewed) mapping and write the statement")
+    ob.add_argument("--by", help="who approves (recorded in the mapping file)")
+    ob.add_argument("--waive", nargs="*", help="gates a person checked and accepts as failing")
+    ob.add_argument("--out", default="data", help="where the approved statement_<name>.csv goes")
+    oe = sub.add_parser("onboard-eval", help="score mapping proposals on seeded synthetic export formats")
+    oe.add_argument("--split", choices=("dev", "heldout", "all"), default="all")
+    oe.add_argument("--max-silent-wrong", type=int, default=None, help="exit 1 above this many (for CI)")
+    model_args(oe, required=False)
+    oe.set_defaults(model="baseline:rules")
     a = ap.parse_args()
     {"synth": cmd_synth, "run": cmd_run, "score": cmd_score, "review": cmd_review, "demo": cmd_demo,
      "agent": cmd_agent, "proposals": cmd_proposals, "approve": cmd_approve, "eval": cmd_eval,
-     "eval-report": cmd_eval_report, "chaos": cmd_chaos}[a.cmd](a)
+     "eval-report": cmd_eval_report, "chaos": cmd_chaos, "onboard": cmd_onboard,
+     "onboard-eval": cmd_onboard_eval}[a.cmd](a)
 
 
 if __name__ == "__main__":
