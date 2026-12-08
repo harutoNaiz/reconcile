@@ -36,7 +36,7 @@ def score(data: Path, ledger: Ledger) -> dict:
                 c["wrong"] += 1
 
     total = sum(by_kind.values(), collections.Counter())
-    auto = total["correct"] - by_kind["unknown"]["correct"] + total["wrong"]  # lines the rules posted to invoices
+    auto = total["correct"] - by_kind["unknown"]["correct"] - by_kind["stranger"]["correct"] + total["wrong"]  # lines the rules posted to invoices
     dupes_seen = sum(json.loads(d)["duplicates"] for (d,) in ledger.con.execute(
         "SELECT data FROM audit WHERE event = 'import_statement'"))
     credits = ledger.con.execute("SELECT COALESCE(SUM(amount), 0) FROM bank_lines").fetchone()[0]
@@ -49,7 +49,8 @@ def score(data: Path, ledger: Ledger) -> dict:
 
 def render(s: dict) -> str:
     rows = ["| Kind | Lines | Correct | Sent to review | Wrong |", "|---|---|---|---|---|"]
-    order = ["exact", "ref_format", "ref_typo", "no_ref", "partial", "tds", "bundle", "recurring", "fx", "unknown"]
+    order = ["exact", "ref_format", "ref_typo", "no_ref", "partial", "tds", "bundle", "recurring", "retainer_month", "alias", "fx",
+             "unknown", "stranger"]
     for k in sorted(s["by_kind"], key=lambda k: order.index(k) if k in order else 99):
         c = s["by_kind"][k]
         rows.append(f"| {k} | {c['n']} | {c['correct']} | {c['review']} | {c['wrong']} |")

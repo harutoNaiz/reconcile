@@ -11,9 +11,13 @@ Each invoice gets one "kind" that decides how it is paid:
   tds         customer withheld TDS (1, 2 or 10 %) before paying
   bundle      one credit pays 2-3 invoices of the same customer
   recurring   monthly retainer: 2-3 open invoices of the same amount, the oldest paid without a reference
+  retainer_month  same, but a newer month is paid and the narration says which ("RETAINER NOV 26")
+  alias       no reference, and the payer appears under a shortened name ("KAVERI TEX PVT LTD")
+Plus two kinds of credit that belong to no invoice: unknown payers, and strangers who send exactly the amount of
+someone's open invoice (the right answer is still "not ours").
   fx          USD invoice, paid in INR at that day's rate minus bank charges
   unpaid      no payment yet
-Plus credits that belong to no invoice (unknown), and two statement files whose date ranges overlap, so the
+And two statement files whose date ranges overlap, so the
 overlap's lines appear twice (the same UTR imported again must never be posted twice).
 """
 import csv
@@ -29,7 +33,8 @@ INR_CUSTOMERS = ["Asha Traders", "Kaveri Textiles", "Nilgiri Foods", "Deccan Har
 USD_CUSTOMERS = ["Bluefin Analytics LLC", "Harbor Pike Inc"]
 UNKNOWN_PAYERS = ["R K Enterprises", "Sunrise Agencies", "M S Kulkarni", "Om Sai Distributors"]
 KINDS = {"exact": 30, "ref_format": 10, "ref_typo": 8, "no_ref": 10, "partial": 8, "tds": 8, "bundle": 6, "recurring": 5,
-         "unpaid": 10}
+         "retainer_month": 4, "alias": 4, "unpaid": 10}
+MONTHLY = ("recurring", "retainer_month")
 START = date(2026, 10, 1)
 
 
@@ -40,6 +45,18 @@ def key(name: str) -> str:
 
 def upi_handle(name: str) -> str:
     return key(name)[:12] + "@okaxis"
+
+
+def alias(name: str) -> str:
+    """'Kaveri Textiles' -> 'KAVERI TEX PVT LTD': how a company's own bank account often names it."""
+    first, *rest = name.upper().split()
+    return f"{first} {rest[0][:3] if rest else ''} PVT LTD".replace("  ", " ")
+
+
+def months_back(d: date, k: int) -> date:
+    """The 5th of the month k months before d's month: retainers are invoiced on a fixed day."""
+    m = d.year * 12 + d.month - 1 - k
+    return date(m // 12, m % 12 + 1, 5)
 
 
 def generate(seed: int = 7, n_invoices: int = 300, days: int = 60):
@@ -74,13 +91,15 @@ def generate(seed: int = 7, n_invoices: int = 300, days: int = 60):
         kind = "fx" if usd else rng.choices(list(KINDS), weights=list(KINDS.values()))[0]
         cust = rng.choice(USD_CUSTOMERS if usd else INR_CUSTOMERS)
         issued = START + timedelta(rng.randrange(days))
-        paid = issued + timedelta(rng.randrange(1, 30))
+        if kind in MONTHLY:
+            issued = months_back(issued, 0)
+        paid = issued + timedelta(rng.randrange(1, 15 if kind in MONTHLY else 30))
         group = []
         retainer = max(100000, inr_amount() // 100000 * 100000)  # whole thousands of rupees, the same every month
-        for k in range(rng.randint(2, 3) if kind in ("bundle", "recurring") else 1):
-            amount = retainer if kind == "recurring" else rng.randrange(200, 20000) * 100 if usd else inr_amount()
+        for k in range(rng.randint(2, 3) if kind in ("bundle", *MONTHLY) else 1):
+            amount = retainer if kind in MONTHLY else rng.randrange(200, 20000) * 100 if usd else inr_amount()
             group.append({"id": f"INV-{num}", "customer": cust, "currency": "USD" if usd else "INR",
-                          "amount": amount, "issued": issued - timedelta(30 * k if kind == "recurring" else 0),
+                          "amount": amount, "issued": months_back(issued, k) if kind in MONTHLY else issued,
                           "kind": kind})
             num += 1
         invoices += group
@@ -101,6 +120,15 @@ def generate(seed: int = 7, n_invoices: int = 300, days: int = 60):
             narr = rng.choice([f"UPI/{upi_handle(cust)}/payment", f"IMPS/{rng.randrange(10 ** 9)}/{cust.upper()}"])
             oldest = group[-1]["id"]  # recurring invoices run back in time, one a month; the oldest gets paid
             credit(paid, amt, narr, kind, [(oldest, amt)])
+        elif kind == "retainer_month":
+            inv = group[rng.randrange(len(group) - 1)]  # any month but the oldest
+            month = inv["issued"].strftime("%b %y").upper()
+            credit(paid, amt, neft(cust, rng.choice([f"RETAINER {month}", f"{month} RETAINER FEE"])), kind,
+                   [(inv["id"], amt)])
+        elif kind == "alias":
+            narr = rng.choice([f"NEFT/N{rng.randrange(10 ** 8, 10 ** 9)}/{alias(cust)}/PAYMENT",
+                               f"IMPS/{rng.randrange(10 ** 9)}/{alias(cust)}"])
+            credit(paid, amt, narr, kind, [(ref, amt)])
         elif kind == "partial":
             first = amt * rng.randint(30, 70) // 100
             credit(paid, first, neft(cust, ref), kind, [(ref, first)])
@@ -121,6 +149,12 @@ def generate(seed: int = 7, n_invoices: int = 300, days: int = 60):
         payer = rng.choice(UNKNOWN_PAYERS)
         credit(START + timedelta(rng.randrange(days + 30)), inr_amount(),
                rng.choice([neft(payer, "ADVANCE"), f"UPI/{upi_handle(payer)}/payment"]), "unknown", [])
+
+    unpaid = [i for i in invoices if i["kind"] == "unpaid"]
+    for i in rng.sample(unpaid, min(len(unpaid), max(1, len(lines) // 60))):
+        payer = rng.choice(UNKNOWN_PAYERS)
+        credit(i["issued"] + timedelta(rng.randrange(1, 20)), i["amount"],
+               rng.choice([neft(payer, "PAYMENT"), f"UPI/{upi_handle(payer)}/payment"]), "stranger", [])
 
     lines.sort(key=lambda x: (x["date"], x["utr"]))
     return invoices, lines, rates
