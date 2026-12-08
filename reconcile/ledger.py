@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS gateway_payments(payment_id TEXT PRIMARY KEY, amount 
     status TEXT NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settlements(settlement_id TEXT PRIMARY KEY, utr TEXT UNIQUE NOT NULL, amount BIGINT NOT NULL,
     fees BIGINT NOT NULL, tax BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS gateway_refunds(charge_id TEXT PRIMARY KEY, refunded BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS stripe_payouts(payout_id TEXT PRIMARY KEY, amount BIGINT NOT NULL, arrival TEXT NOT NULL,
+    bank_utr TEXT);
 CREATE TABLE IF NOT EXISTS runs(id {ID}, started TEXT NOT NULL, finished TEXT NOT NULL, counts TEXT NOT NULL,
     trace_id TEXT);
 CREATE TABLE IF NOT EXISTS audit(seq {ID}, at TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL,
@@ -168,10 +171,19 @@ class Ledger:
             self.con.lock(BOOKS_LOCK)
             book = self.book()
             settlements = dict(self.con.execute("SELECT utr, amount FROM settlements"))
+            from .gateway import stripe_payout_matches  # gateway imports this module, so import here
+            payouts = self.con.execute("SELECT payout_id, amount, arrival FROM stripe_payouts WHERE bank_utr IS NULL"
+                                       ).fetchall()
             for line in self.pending_lines():
                 with tracing.span("reconcile.line", utr=line.utr, amount_paise=line.amount) as line_span:
+                    po = next((p for p in payouts if stripe_payout_matches(
+                        line.narration, line.amount, line.date, p[1], date.fromisoformat(p[2]))), None)
                     if settlements.get(line.utr) == line.amount:  # the gateway told us this payout is coming
                         dec = Decision("settlement", [], f"gateway settlement paid out, utr {line.utr}")
+                    elif po:
+                        dec = Decision("stripe_payout", [], f"Stripe payout {po[0]}")
+                        payouts.remove(po)
+                        self.con.execute("UPDATE stripe_payouts SET bank_utr = ? WHERE payout_id = ?", (line.utr, po[0]))
                     else:
                         dec = match(line, book)
                     if line_span is not None:
@@ -198,6 +210,8 @@ class Ledger:
         legs = [("bank", line.amount)]
         if dec.rule == "settlement":
             return legs + [("gateway_clearing", -line.amount)]
+        if dec.rule == "stripe_payout":
+            return legs + [("stripe_clearing", -line.amount)]
         if not dec.allocations:
             return legs + [("suspense", -line.amount)]
         for inv_id, applied in dec.allocations:

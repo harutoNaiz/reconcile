@@ -49,6 +49,10 @@ Why the code is shaped the way it is, what else was considered, and what to say 
 | Verify the HMAC over the raw bytes before parsing | The signature covers the exact body; re-serialised JSON would not match | verifying after `json.loads` |
 | Writes need a bearer token; if it is unset, writes are refused | A forgotten env var must close the service, not open it | open-by-default for local convenience |
 | SQLite and Postgres behind one 80-line wrapper | Tests run in a second locally; CI runs the same tests on Postgres 16 | an ORM (more surface than this needs) |
+| Stripe: timestamp checked after the HMAC, 5-minute window, any `v1` may match | The timestamp is inside the signed payload, so it can't be changed; the window turns a captured request into a 401. Several `v1` values appear while a secret is rolled. | HMAC only (a captured delivery replays forever) |
+| Stripe refunds posted as the increase in `amount_refunded`, keyed `stripe_refund:<charge>:<total>` | The event carries a running total, and two refund events can arrive in either order; posting the difference over what's booked is right in both orders | posting the event's total (double counts) or each refund object (needs an extra API call) |
+| Stripe payout matched to the bank credit by amount + "STRIPE" + arrival within 3 days | The payout id doesn't appear on Indian bank statements; Razorpay's UTR does | matching on the payout id (never matches) |
+| Event ids stored as `stripe:<id>` | Both gateways use `evt_...` ids in one table; a collision would silently drop a real event | one table per gateway |
 | OpenTelemetry optional; trace id stored with each run | The core stays dependency-free; a run in `/runs` links to its trace | logging only |
 
 ## The MCP server
@@ -65,7 +69,11 @@ Why the code is shaped the way it is, what else was considered, and what to say 
 ## Known limits
 
 - All data is synthetic. Real bank statements have formats, encodings and edge cases this generator does not.
-- USD invoices can't be part-paid; gateway refunds, chargebacks and partial settlements aren't handled.
+- USD invoices can't be part-paid; Razorpay refunds, chargebacks and partial settlements aren't handled.
+- Stripe fees aren't booked: they live on the balance transaction, not in the three events handled, so the chaos
+  world's payout is payments less refunds. Real use needs `balance_transaction` (or `payout.reconciliation_completed`
+  and the balance report). Stripe refunds go to a `refunds` account and don't reopen the invoice.
+- Two Stripe payouts of the same amount within 3 days are ambiguous; the first one in the queue is taken.
 - One process matches at a time (by design, via the lock); fine for one merchant, not for thousands.
 - LLM eval rows are pending real model runs.
 
@@ -101,5 +109,11 @@ come out identical every time."
 10. *How do you know the model uses the tools correctly?* The tool-selection eval: 20 requests, 7 of them traps
     where the only right answer is not to write.
 
+11. *How is Stripe's signature different from Razorpay's?* Razorpay signs the body; Stripe signs `"{t}.{body}"` and
+    sends `t`, so it can refuse old requests. Without the window, anyone who captured one delivery could replay it.
+12. *A refund event says 500 refunded, then one says 300. What do you post?* Nothing for the 300: it's an older
+    running total. Post the increase over what's booked, so either order ends at 500. (Chaos row "refund totals
+    arrive newest first".)
+
 **Be ready to walk through, line by line:** `matcher.by_ref` (the typo-neighbour refusal), `ledger.post`
-(idempotency), `agent.validate`, `gateway.handle_razorpay` (transaction boundary), `db.DB.__exit__`, `service.agent_or_admin`, `mcp/src/server.ts`.
+(idempotency), `agent.validate`, `gateway.handle_razorpay` (transaction boundary), `gateway.verify_stripe`, `gateway._stripe_refund`, `db.DB.__exit__`, `service.agent_or_admin`, `mcp/src/server.ts`.

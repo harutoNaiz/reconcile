@@ -135,13 +135,15 @@ the table will be filled with real runs, not estimates.
 | Endpoint | What |
 |---|---|
 | `POST /webhooks/razorpay` | gateway events (test-mode shapes): HMAC-SHA256 checked over the raw body, stored by event id |
+| `POST /webhooks/stripe` | `payment_intent.succeeded`, `charge.refunded`, `payout.paid` (test mode): `Stripe-Signature` with a 5-minute window |
 | `POST /invoices`, `POST /statements` | CSV in; duplicates by UTR are counted, never stored twice |
 | `POST /runs`, `GET /runs` | reconcile now; past runs with the rules that fired and the trace id |
 | `GET /review-queue`, `GET /proposals`, `POST /proposals/{utr}/approve` | the human side of the agent |
 | `GET /balances`, `GET /` | balances and a small read-only runs page |
 
 Writes need `Authorization: Bearer $RECONCILE_ADMIN_TOKEN`; if that variable is unset, writes are refused rather than
-left open. The webhook is off until `RAZORPAY_WEBHOOK_SECRET` is set.
+left open. Each webhook is off until its secret is set (`RAZORPAY_WEBHOOK_SECRET`, `STRIPE_WEBHOOK_SECRET`; test
+mode only).
 
 **Gateway accounting.** A gateway pays the merchant days later, in a settlement, net of its fee and the GST on it.
 So gateway money moves through a clearing account: `payment.captured` debits `gateway_clearing` and credits the
@@ -149,29 +151,45 @@ customer; `settlement.processed` moves the fee and GST out of clearing; the bank
 UTR clears the rest. Once everything has arrived, `gateway_clearing` is 0.00. If it isn't, the balance is exactly the
 money that is missing.
 
+**Stripe** goes through `stripe_clearing` the same way: `payment_intent.succeeded` debits it and credits the
+customer (the invoice id travels in `metadata`), `charge.refunded` credits it, and the bank credit for a
+`payout.paid` clears the rest. The signature is Stripe's scheme: `Stripe-Signature: t=...,v1=...`, an HMAC of
+`"{t}.{body}"`, any of several `v1` values may match (secret rolling), and a timestamp more than 5 minutes old is
+refused, so a captured delivery can't be replayed. `amount_refunded` is a running total, so only the increase over
+what is booked is posted, and an older total arriving late does nothing. Stripe payouts carry no reference the bank
+statement repeats, so the credit is matched on amount, "STRIPE" in the narration and arrival within 3 days.
+
 **Chaos table** (`python -m reconcile chaos`, also run in CI on SQLite and Postgres 16). Delivery is at-least-once,
 so each scenario delivers the same events badly and compares the final books with a clean in-order delivery:
 
-| Scenario | HTTP codes | Entries | Books equal the reference | gateway_clearing | In review | Audit chain |
-|---|---|---|---|---|---|---|
-| in order (reference) | 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
-| every event delivered 3 times | 200 200 200 200 200 200 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
-| same payment re-sent under a new event id | 200 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
-| bank credit before the settlement webhook, payments last | 200 200 200 200 | 7 | yes | 0.00 | 0 | ok |
-| crash mid-transaction, then retry | 500 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
-| all events replayed after the run | 200 200 200 200 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
-| one delivery with a bad signature | 401 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
-| one delivery with a forged body | 401 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| Gateway | Scenario | HTTP codes | Entries | Books equal the reference | Clearing account | In review | Audit chain |
+|---|---|---|---|---|---|---|---|
+| Razorpay | in order (reference) | 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| Razorpay | every event delivered 3 times | 200 200 200 200 200 200 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| Razorpay | same payment re-sent under a new event id | 200 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| Razorpay | bank credit before the settlement webhook, payments last | 200 200 200 200 | 7 | yes | 0.00 | 0 | ok |
+| Razorpay | crash mid-transaction, then retry | 500 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| Razorpay | all events replayed after the run | 200 200 200 200 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| Razorpay | one delivery with a bad signature | 401 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| Razorpay | one delivery with a forged body | 401 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| Stripe | in order (reference) | 200 200 200 200 200 200 | 7 | yes | 0.00 | 0 | ok |
+| Stripe | every event delivered 2-3 times | 200 200 200 200 200 200 200 200 200 200 200 200 200 | 7 | yes | 0.00 | 0 | ok |
+| Stripe | refund totals arrive newest first | 200 200 200 200 200 200 | 6 | yes | 0.00 | 0 | ok |
+| Stripe | bank credit before the payout webhook, payments last | 200 200 200 200 200 200 | 7 | yes | 0.00 | 0 | ok |
+| Stripe | correctly signed delivery replayed 10 min later | 401 200 200 200 200 200 200 | 7 | yes | 0.00 | 0 | ok |
+| Stripe | secret being rolled (two v1 signatures) | 200 200 200 200 200 200 | 7 | yes | 0.00 | 0 | ok |
+| Stripe | one delivery with a forged body | 401 200 200 200 200 200 200 | 7 | yes | 0.00 | 0 | ok |
 
-The out-of-order case needs one more entry (the bank credit is parked in suspense, then moved when the settlement
-webhook lands), but no money moves twice: the balances are identical. Why each piece is built this way is in
+The out-of-order cases need one more entry (the bank credit is parked in suspense, then moved when the settlement
+or payout webhook lands), but no money moves twice: the balances are identical. "Refund totals arrive newest first"
+needs one fewer: the 500 total books the whole refund, and the 300 total that arrives after it books nothing. Why each piece is built this way is in
 [DECISIONS.md](DECISIONS.md).
 
 ## Run it
 
 ```bash
 pip install pytest
-python -m pytest -q                        # 70 tests: rules, ledger invariants, agent loop, approval, webhooks
+python -m pytest -q                        # 83 tests: rules, ledger invariants, agent loop, approval, webhooks
 python -m reconcile demo                   # synth + import + reconcile + score into ./data
 python -m reconcile review                 # what is in suspense, and why
 python -m reconcile run                    # safe to run again: nothing new is posted

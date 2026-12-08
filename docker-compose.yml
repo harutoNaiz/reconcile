@@ -20,6 +20,7 @@ services:
     environment:
       RECONCILE_DB: postgresql://postgres:${POSTGRES_PASSWORD:-reconcile-local}@db:5432/reconcile
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       RECONCILE_ADMIN_TOKEN: ${RECONCILE_ADMIN_TOKEN:-}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:

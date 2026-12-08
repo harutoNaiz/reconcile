@@ -2,6 +2,7 @@
 
     RECONCILE_DB               SQLite path or postgresql:// URL (default: reconcile.db)
     RAZORPAY_WEBHOOK_SECRET    the secret set on the gateway's webhook (test mode); without it the endpoint is off
+    STRIPE_WEBHOOK_SECRET      the whsec_... signing secret of a Stripe test-mode endpoint; without it that endpoint is off
     RECONCILE_ADMIN_TOKEN      bearer token for every other write; without it, writes are refused, never open
     RECONCILE_AGENT_TOKEN      bearer token for agents (the MCP server): may propose and flag, may NOT approve
 
@@ -72,6 +73,22 @@ async def razorpay_webhook(request: Request, led: Ledger = Depends(ledger),
         if s is not None:
             s.set_attribute("outcome", outcome)
     # 2xx for duplicates too: the gateway only needs to know it can stop retrying.
+    return {"outcome": outcome}
+
+
+@app.post("/webhooks/stripe")
+async def stripe_webhook(request: Request, led: Ledger = Depends(ledger), stripe_signature: str = Header(default="")):
+    secret = os.environ.get("STRIPE_WEBHOOK_SECRET")
+    if not secret:
+        raise HTTPException(503, "webhook disabled: set STRIPE_WEBHOOK_SECRET")
+    body = await request.body()
+    with tracing.span("webhook.stripe") as s:
+        try:
+            outcome = await run_in_threadpool(gateway.handle_stripe, led, body, stripe_signature, secret)
+        except gateway.BadSignature as e:
+            raise HTTPException(401, f"bad signature: {e}")
+        if s is not None:
+            s.set_attribute("outcome", outcome)
     return {"outcome": outcome}
 
 

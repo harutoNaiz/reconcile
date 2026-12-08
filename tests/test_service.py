@@ -12,20 +12,25 @@ from reconcile.ledger import Ledger  # noqa: E402
 _ref = {}
 
 
-def reference():
-    if not _ref:
+def reference(provider):
+    if provider not in _ref:
+        scenarios, clearing = chaos.GROUPS[provider]
         with chaos.service() as (client, url):
-            chaos.in_order(client)
-            _ref.update(chaos.summary(url))
-    return _ref
+            next(iter(scenarios.values()))(client)
+            _ref[provider] = chaos.summary(url, clearing)
+    return _ref[provider]
 
 
-@pytest.mark.parametrize("name", list(chaos.SCENARIOS))
-def test_chaos_scenario_leaves_the_books_as_a_clean_delivery_would(name, db_url):
+CASES = [(p, n) for p, (sc, _) in chaos.GROUPS.items() for n in sc]
+
+
+@pytest.mark.parametrize("provider,name", CASES, ids=[f"{p}:{n}" for p, n in CASES])
+def test_chaos_scenario_leaves_the_books_as_a_clean_delivery_would(provider, name, db_url):
+    scenarios, clearing = chaos.GROUPS[provider]
     with chaos.service(db_url) as (client, url):
-        codes = chaos.SCENARIOS[name](client)
-        s = chaos.summary(url)
-    assert s["balances"] == reference()["balances"]
+        codes = scenarios[name](client)
+        s = chaos.summary(url, clearing)
+    assert s["balances"] == reference(provider)["balances"]
     assert s["clearing"] == 0 and s["review"] == 0 and s["unbalanced"] == 0 and s["audit_ok"]
     assert all(c in (200, 401, 500) for c in codes)
 
@@ -130,3 +135,35 @@ def test_agent_token_can_propose_but_not_approve(db_url, monkeypatch):
         assert client.post("/proposals/UTRX1/approve", json={"by": "accountant"}, headers=chaos.auth()).status_code == 200
         assert client.get("/review-queue").json() == []
         assert client.post("/review-queue/NOPE/flag", headers=agent, json={"reason": "r"}).status_code == 404
+
+
+def test_stripe_signature_scheme():
+    body, secret, t = b'{"id":"evt_1"}', "whsec_x", 1_800_000_000
+    header = gateway.stripe_sign(body, secret, t)
+    gateway.verify_stripe(body, header, secret, now=t + 299)
+    for bad_header, now in [(header, t + 301), (header, t - 301),                      # outside the window
+                            (header.replace(f"t={t}", f"t={t + 1}"), t),                # re-dated: v1 no longer matches
+                            ("v1=" + header.split("v1=")[1], t), ("t=abc,v1=00", t), ("", t)]:  # malformed
+        with pytest.raises(gateway.BadSignature):
+            gateway.verify_stripe(body, bad_header, secret, now=now)
+    with pytest.raises(gateway.BadSignature):
+        gateway.verify_stripe(body + b" ", header, secret, now=t)                     # body changed
+
+
+def test_stripe_and_razorpay_event_ids_do_not_collide(db_url):
+    """Both gateways use evt_ ids; the same id from each must be two events, not a duplicate."""
+    with chaos.service(db_url) as (client, url):
+        rzp = ("evt_same", gateway.payment_event("pay_S1", 100000, "INV-1"))
+        stp = ("evt_same", gateway.stripe_event("evt_same", "payment_intent.succeeded",
+                                                gateway.stripe_payment_intent("pi_S1", 250000, "INV-2")))
+        assert chaos.deliver(client, rzp) == 200 and chaos.deliver_stripe(client, stp) == 200
+        assert chaos.summary(url)["events"] == 2
+
+
+def test_stripe_webhook_off_without_secret(db_url):
+    with chaos.service(db_url) as (client, url):
+        secret = os.environ.pop("STRIPE_WEBHOOK_SECRET")  # service() restores the environment on exit
+        try:
+            assert chaos.deliver_stripe(client, chaos.SPI1) == 503
+        finally:
+            os.environ["STRIPE_WEBHOOK_SECRET"] = secret
