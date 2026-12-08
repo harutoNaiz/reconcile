@@ -1,0 +1,12 @@
+[project]
+name = "reconcile"
+version = "0.1.0"
+description = "Bank-to-invoice reconciliation: deterministic rules, an idempotent double-entry ledger and an audit trail"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+reconcile = "reconcile.cli:main"
