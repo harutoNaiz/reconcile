@@ -296,7 +296,10 @@ def run_queue(ledger, provider, min_confidence=0.8, max_steps=8, usd_per_mtok=(0
                                (line.utr, provider.name, r.outcome, r.steps, r.prompt_tokens, r.completion_tokens,
                                 r.latency_s, cost, json.dumps({"rationale": r.rationale, "transcript": r.transcript})))
             if r.allocations:
-                ledger.con.execute("INSERT OR REPLACE INTO proposals VALUES (?,?,?,?,?,?,?)",
+                ledger.con.execute("INSERT INTO proposals VALUES (?,?,?,?,?,?,?) ON CONFLICT (utr) DO UPDATE SET "
+                                   "allocations = excluded.allocations, tds = excluded.tds, "
+                                   "confidence = excluded.confidence, rationale = excluded.rationale, "
+                                   "model = excluded.model, status = excluded.status",
                                    (line.utr, json.dumps(r.allocations), r.tds, r.confidence, r.rationale,
                                     provider.name, "proposed" if r.outcome == "proposed" else "hint"))
             ledger.audit("agent", utr=line.utr, model=provider.name, outcome=r.outcome, allocations=r.allocations,

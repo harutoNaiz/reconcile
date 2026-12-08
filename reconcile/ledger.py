@@ -1,4 +1,4 @@
-"""Double-entry ledger in SQLite, with idempotent posting and a hash-chained audit log.
+"""Double-entry ledger (SQLite or Postgres), with idempotent posting and a hash-chained audit log.
 
 Postings are signed paise: debit positive, credit negative. Every entry sums to zero, and that is checked before the
 transaction commits. Each entry has an idempotency key, so importing the same statement twice, or running the
@@ -7,34 +7,37 @@ reconciler twice, posts nothing new.
 import csv
 import hashlib
 import json
-import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
+from .db import DB
 from .matcher import Book, Decision, Invoice, Line, match
 from .money import convert, to_minor
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS invoices(id TEXT PRIMARY KEY, customer TEXT NOT NULL, currency TEXT NOT NULL,
-    amount INTEGER NOT NULL, issued TEXT NOT NULL, booked_paise INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS fx_rates(date TEXT PRIMARY KEY, paise_per_usd INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS bank_lines(utr TEXT PRIMARY KEY, date TEXT NOT NULL, amount INTEGER NOT NULL,
+    amount BIGINT NOT NULL, issued TEXT NOT NULL, booked_paise BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS fx_rates(date TEXT PRIMARY KEY, paise_per_usd BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS bank_lines(utr TEXT PRIMARY KEY, date TEXT NOT NULL, amount BIGINT NOT NULL,
     narration TEXT NOT NULL, source TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY, idem_key TEXT UNIQUE NOT NULL, date TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS entries(id {ID}, idem_key TEXT UNIQUE NOT NULL, date TEXT NOT NULL,
     rule TEXT NOT NULL, memo TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS postings(entry_id INTEGER NOT NULL REFERENCES entries(id), account TEXT NOT NULL,
-    amount INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS allocations(entry_id INTEGER NOT NULL REFERENCES entries(id), invoice_id TEXT NOT NULL
-    REFERENCES invoices(id), applied INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS postings(entry_id BIGINT NOT NULL REFERENCES entries(id), account TEXT NOT NULL,
+    amount BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS allocations(entry_id BIGINT NOT NULL REFERENCES entries(id), invoice_id TEXT NOT NULL
+    REFERENCES invoices(id), applied BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS review_queue(utr TEXT PRIMARY KEY REFERENCES bank_lines(utr), reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS proposals(utr TEXT PRIMARY KEY REFERENCES bank_lines(utr), allocations TEXT NOT NULL,
-    tds INTEGER NOT NULL, confidence REAL NOT NULL, rationale TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS agent_runs(id INTEGER PRIMARY KEY, utr TEXT NOT NULL, model TEXT NOT NULL, outcome TEXT NOT NULL,
-    steps INTEGER NOT NULL, prompt_tokens INTEGER NOT NULL, completion_tokens INTEGER NOT NULL, latency_s REAL NOT NULL,
-    cost_usd REAL NOT NULL, detail TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY, at TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL,
+    tds BIGINT NOT NULL, confidence DOUBLE PRECISION NOT NULL, rationale TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_runs(id {ID}, utr TEXT NOT NULL, model TEXT NOT NULL, outcome TEXT NOT NULL,
+    steps INTEGER NOT NULL, prompt_tokens INTEGER NOT NULL, completion_tokens INTEGER NOT NULL, latency_s DOUBLE PRECISION NOT NULL,
+    cost_usd DOUBLE PRECISION NOT NULL, detail TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS audit(seq {ID}, at TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL,
     prev TEXT NOT NULL, hash TEXT NOT NULL);
 """
+
+
+AUDIT_LOCK, BOOKS_LOCK = 4201, 4202  # advisory lock keys (Postgres)
 
 
 class Unbalanced(Exception):
@@ -42,13 +45,14 @@ class Unbalanced(Exception):
 
 
 class Ledger:
-    def __init__(self, path):
-        self.con = sqlite3.connect(path)
-        self.con.execute("PRAGMA foreign_keys = ON")
-        self.con.executescript(SCHEMA)
+    def __init__(self, url):
+        """A file path or ':memory:' for SQLite, or a postgresql:// URL."""
+        self.con = DB(url)
+        self.con.script(SCHEMA.format(ID=self.con.id_col))
 
     # ---- audit -------------------------------------------------------------------------------------------------
     def audit(self, event: str, **data):
+        self.con.lock(AUDIT_LOCK)  # one writer at a time, or two requests would both chain onto the same row
         prev = (self.con.execute("SELECT hash FROM audit ORDER BY seq DESC LIMIT 1").fetchone() or ("genesis",))[0]
         at = datetime.now().isoformat(timespec="seconds")
         body = json.dumps(data, sort_keys=True, default=str)
@@ -68,20 +72,22 @@ class Ledger:
         """Post one balanced entry. Returns False (and posts nothing) if the key was used before."""
         if sum(a for _, a in legs) != 0:
             raise Unbalanced(f"{idem_key}: legs sum to {sum(a for _, a in legs)}")
-        try:
-            cur = self.con.execute("INSERT INTO entries(idem_key, date, rule, memo) VALUES (?,?,?,?)",
-                                   (idem_key, day.isoformat(), rule, memo))
-        except sqlite3.IntegrityError:
+        # ON CONFLICT rather than catching a unique violation: in Postgres a failed statement aborts the transaction.
+        row = self.con.execute("INSERT INTO entries(idem_key, date, rule, memo) VALUES (?,?,?,?) "
+                               "ON CONFLICT (idem_key) DO NOTHING RETURNING id",
+                               (idem_key, day.isoformat(), rule, memo)).fetchone()
+        if row is None:
             return False
-        self.con.executemany("INSERT INTO postings VALUES (?,?,?)", [(cur.lastrowid, acc, amt) for acc, amt in legs])
-        self.con.executemany("INSERT INTO allocations VALUES (?,?,?)", [(cur.lastrowid, i, a) for i, a in allocations])
+        self.con.executemany("INSERT INTO postings VALUES (?,?,?)", [(row[0], acc, amt) for acc, amt in legs])
+        self.con.executemany("INSERT INTO allocations VALUES (?,?,?)", [(row[0], i, a) for i, a in allocations])
         return True
 
     # ---- imports -----------------------------------------------------------------------------------------------
     def import_rates(self, path: Path):
         with self.con, path.open(encoding="utf-8") as f:
             rows = [(r["date"], to_minor(r["inr_per_usd"])) for r in csv.DictReader(f)]
-            self.con.executemany("INSERT OR REPLACE INTO fx_rates VALUES (?,?)", rows)
+            self.con.executemany("INSERT INTO fx_rates VALUES (?,?) ON CONFLICT (date) "
+                                 "DO UPDATE SET paise_per_usd = excluded.paise_per_usd", rows)
 
     def import_invoices(self, path: Path) -> int:
         """Each invoice raises the customer's receivable (USD invoices booked at the rate on the issue date)."""
@@ -105,7 +111,8 @@ class Ledger:
         with self.con, path.open(encoding="utf-8") as f:
             for r in csv.DictReader(f):
                 d, m, y = r["Txn Date"].split("/")
-                cur = self.con.execute("INSERT OR IGNORE INTO bank_lines VALUES (?,?,?,?,?)",
+                cur = self.con.execute("INSERT INTO bank_lines VALUES (?,?,?,?,?) "
+                                       "ON CONFLICT (utr) DO NOTHING",
                                        (r["Ref No"], f"{y}-{m}-{d}", to_minor(r["Credit"]), r["Narration"], path.name))
                 if cur.rowcount:
                     new += 1
@@ -135,20 +142,24 @@ class Ledger:
         return [Line(u, date.fromisoformat(d), a, n) for u, d, a, n in rows]
 
     def reconcile(self) -> dict:
-        """Match every bank credit that has no entry yet, in date order, and post the result."""
-        book, counts = self.book(), {}
-        for line in self.pending_lines():
-            dec = match(line, book)
-            with self.con:
+        """Match every bank credit that has no entry yet, in date order, and post the result. One transaction, under a
+        lock: a second run (or a webhook settling an invoice) must not match against open balances that are moving."""
+        counts = {}
+        with self.con:
+            self.con.lock(BOOKS_LOCK)
+            book = self.book()
+            for line in self.pending_lines():
+                dec = match(line, book)
                 self.post(f"bank:{line.utr}", line.date, dec.rule, dec.evidence, self.legs(line, dec, book),
                           dec.allocations)
                 if dec.rule == "unmatched":
-                    self.con.execute("INSERT OR REPLACE INTO review_queue VALUES (?,?)", (line.utr, dec.evidence))
+                    self.con.execute("INSERT INTO review_queue VALUES (?,?) ON CONFLICT (utr) "
+                                     "DO UPDATE SET reason = excluded.reason", (line.utr, dec.evidence))
                 self.audit("match" if dec.allocations else "unmatched", utr=line.utr, rule=dec.rule,
                            allocations=dec.allocations, evidence=dec.evidence)
-            for inv, applied in dec.allocations:
-                book.open[inv] -= applied
-            counts[dec.rule] = counts.get(dec.rule, 0) + 1
+                for inv, applied in dec.allocations:
+                    book.open[inv] -= applied
+                counts[dec.rule] = counts.get(dec.rule, 0) + 1
         return counts
 
     def legs(self, line: Line, dec: Decision, book: Book) -> list:

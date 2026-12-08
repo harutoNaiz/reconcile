@@ -132,10 +132,10 @@ def test_unknown_payer():
 
 # ---- ledger ------------------------------------------------------------------------------------------------------
 @pytest.fixture
-def run(tmp_path):
+def run(tmp_path, db_url):
     data = tmp_path / "data"
     synth.write(data, seed=3, n_invoices=120)
-    led = Ledger(tmp_path / "ledger.db")
+    led = Ledger(db_url)
     led.import_rates(data / "fx_rates.csv")
     led.import_invoices(data / "invoices.csv")
     for st in sorted(data.glob("statement_*.csv")):
@@ -188,8 +188,8 @@ def test_tampering_breaks_the_audit_chain(run):
     assert not led.verify_audit()
 
 
-def test_unbalanced_entry_is_refused(tmp_path):
-    led = Ledger(tmp_path / "l.db")
+def test_unbalanced_entry_is_refused(db_url):
+    led = Ledger(db_url)
     with pytest.raises(Unbalanced):
         led.post("x", D, "manual", "", [("bank", 100), ("suspense", -99)])
     assert led.con.execute("SELECT COUNT(*) FROM entries").fetchone()[0] == 0

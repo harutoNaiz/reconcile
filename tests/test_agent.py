@@ -121,10 +121,10 @@ def test_memory_guard():
 
 # ---- proposals, approval, ledger ---------------------------------------------------------------------------------
 @pytest.fixture
-def led(tmp_path):
+def led(tmp_path, db_url):
     data = tmp_path / "data"
     synth.write(data, seed=1, n_invoices=200)
-    led = Ledger(tmp_path / "l.db")
+    led = Ledger(db_url)
     led.import_rates(data / "fx_rates.csv")
     led.import_invoices(data / "invoices.csv")
     for st in sorted(data.glob("statement_*.csv")):
