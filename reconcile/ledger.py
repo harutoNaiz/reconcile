@@ -6,10 +6,12 @@ reconciler twice, posts nothing new.
 """
 import csv
 import hashlib
+import io
 import json
 from datetime import date, datetime
 from pathlib import Path
 
+from . import tracing
 from .db import DB
 from .matcher import Book, Decision, Invoice, Line, match
 from .money import convert, to_minor
@@ -32,6 +34,14 @@ CREATE TABLE IF NOT EXISTS proposals(utr TEXT PRIMARY KEY REFERENCES bank_lines(
 CREATE TABLE IF NOT EXISTS agent_runs(id {ID}, utr TEXT NOT NULL, model TEXT NOT NULL, outcome TEXT NOT NULL,
     steps INTEGER NOT NULL, prompt_tokens INTEGER NOT NULL, completion_tokens INTEGER NOT NULL, latency_s DOUBLE PRECISION NOT NULL,
     cost_usd DOUBLE PRECISION NOT NULL, detail TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS webhook_events(event_id TEXT PRIMARY KEY, source TEXT NOT NULL, type TEXT NOT NULL,
+    received_at TEXT NOT NULL, outcome TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS gateway_payments(payment_id TEXT PRIMARY KEY, amount BIGINT NOT NULL, invoice_id TEXT,
+    status TEXT NOT NULL, reason TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settlements(settlement_id TEXT PRIMARY KEY, utr TEXT UNIQUE NOT NULL, amount BIGINT NOT NULL,
+    fees BIGINT NOT NULL, tax BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS runs(id {ID}, started TEXT NOT NULL, finished TEXT NOT NULL, counts TEXT NOT NULL,
+    trace_id TEXT);
 CREATE TABLE IF NOT EXISTS audit(seq {ID}, at TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL,
     prev TEXT NOT NULL, hash TEXT NOT NULL);
 """
@@ -49,6 +59,9 @@ class Ledger:
         """A file path or ':memory:' for SQLite, or a postgresql:// URL."""
         self.con = DB(url)
         self.con.script(SCHEMA.format(ID=self.con.id_col))
+
+    def close(self):
+        self.con.raw.close()
 
     # ---- audit -------------------------------------------------------------------------------------------------
     def audit(self, event: str, **data):
@@ -90,11 +103,14 @@ class Ledger:
                                  "DO UPDATE SET paise_per_usd = excluded.paise_per_usd", rows)
 
     def import_invoices(self, path: Path) -> int:
+        return self.import_invoices_text(path.name, path.read_text(encoding="utf-8"))
+
+    def import_invoices_text(self, name: str, text: str) -> int:
         """Each invoice raises the customer's receivable (USD invoices booked at the rate on the issue date)."""
         rates = self.rates()
         new = 0
-        with self.con, path.open(encoding="utf-8") as f:
-            for r in csv.DictReader(f):
+        with self.con:
+            for r in csv.DictReader(io.StringIO(text)):
                 amount, issued = to_minor(r["amount"]), date.fromisoformat(r["issued"])
                 booked = amount if r["currency"] == "INR" else convert(amount, rates[max(d for d in rates if d <= issued)])
                 if self.post(f"invoice:{r['invoice_id']}", issued, "invoice", r["invoice_id"],
@@ -102,23 +118,26 @@ class Ledger:
                     self.con.execute("INSERT INTO invoices VALUES (?,?,?,?,?,?)", (r["invoice_id"], r["customer"],
                                      r["currency"], amount, issued.isoformat(), booked))
                     new += 1
-            self.audit("import_invoices", file=path.name, new=new)
+            self.audit("import_invoices", file=name, new=new)
         return new
 
     def import_statement(self, path: Path) -> tuple:
+        return self.import_statement_text(path.name, path.read_text(encoding="utf-8"))
+
+    def import_statement_text(self, name: str, text: str) -> tuple:
         """Bank CSV -> bank_lines. A UTR already on file is a duplicate: counted and audited, never stored twice."""
         new, dupes = 0, []
-        with self.con, path.open(encoding="utf-8") as f:
-            for r in csv.DictReader(f):
+        with self.con:
+            for r in csv.DictReader(io.StringIO(text)):
                 d, m, y = r["Txn Date"].split("/")
                 cur = self.con.execute("INSERT INTO bank_lines VALUES (?,?,?,?,?) "
                                        "ON CONFLICT (utr) DO NOTHING",
-                                       (r["Ref No"], f"{y}-{m}-{d}", to_minor(r["Credit"]), r["Narration"], path.name))
+                                       (r["Ref No"], f"{y}-{m}-{d}", to_minor(r["Credit"]), r["Narration"], name))
                 if cur.rowcount:
                     new += 1
                 else:
                     dupes.append(r["Ref No"])
-            self.audit("import_statement", file=path.name, new=new, duplicates=len(dupes), duplicate_utrs=dupes)
+            self.audit("import_statement", file=name, new=new, duplicates=len(dupes), duplicate_utrs=dupes)
         return new, len(dupes)
 
     # ---- reconciliation ----------------------------------------------------------------------------------------
@@ -144,27 +163,41 @@ class Ledger:
     def reconcile(self) -> dict:
         """Match every bank credit that has no entry yet, in date order, and post the result. One transaction, under a
         lock: a second run (or a webhook settling an invoice) must not match against open balances that are moving."""
-        counts = {}
-        with self.con:
+        counts, started = {}, datetime.now().isoformat(timespec="seconds")
+        with self.con, tracing.span("reconcile.run") as run_span:
             self.con.lock(BOOKS_LOCK)
             book = self.book()
+            settlements = dict(self.con.execute("SELECT utr, amount FROM settlements"))
             for line in self.pending_lines():
-                dec = match(line, book)
-                self.post(f"bank:{line.utr}", line.date, dec.rule, dec.evidence, self.legs(line, dec, book),
-                          dec.allocations)
-                if dec.rule == "unmatched":
-                    self.con.execute("INSERT INTO review_queue VALUES (?,?) ON CONFLICT (utr) "
-                                     "DO UPDATE SET reason = excluded.reason", (line.utr, dec.evidence))
-                self.audit("match" if dec.allocations else "unmatched", utr=line.utr, rule=dec.rule,
-                           allocations=dec.allocations, evidence=dec.evidence)
-                for inv, applied in dec.allocations:
-                    book.open[inv] -= applied
-                counts[dec.rule] = counts.get(dec.rule, 0) + 1
+                with tracing.span("reconcile.line", utr=line.utr, amount_paise=line.amount) as line_span:
+                    if settlements.get(line.utr) == line.amount:  # the gateway told us this payout is coming
+                        dec = Decision("settlement", [], f"gateway settlement paid out, utr {line.utr}")
+                    else:
+                        dec = match(line, book)
+                    if line_span is not None:
+                        line_span.set_attribute("rule", dec.rule)
+                    self.post(f"bank:{line.utr}", line.date, dec.rule, dec.evidence, self.legs(line, dec, book),
+                              dec.allocations)
+                    if dec.rule == "unmatched":
+                        self.con.execute("INSERT INTO review_queue VALUES (?,?) ON CONFLICT (utr) "
+                                         "DO UPDATE SET reason = excluded.reason", (line.utr, dec.evidence))
+                    self.audit("unmatched" if dec.rule == "unmatched" else "match", utr=line.utr, rule=dec.rule,
+                               allocations=dec.allocations, evidence=dec.evidence)
+                    for inv, applied in dec.allocations:
+                        book.open[inv] -= applied
+                    counts[dec.rule] = counts.get(dec.rule, 0) + 1
+            if run_span is not None:
+                run_span.set_attributes({f"rule.{k}": v for k, v in counts.items()})
+            self.con.execute("INSERT INTO runs(started, finished, counts, trace_id) VALUES (?,?,?,?)",
+                             (started, datetime.now().isoformat(timespec="seconds"), json.dumps(counts),
+                              tracing.current_trace_id()))
         return counts
 
     def legs(self, line: Line, dec: Decision, book: Book) -> list:
         """Bank debit on one side; receivables (plus TDS receivable, plus FX difference) on the other."""
         legs = [("bank", line.amount)]
+        if dec.rule == "settlement":
+            return legs + [("gateway_clearing", -line.amount)]
         if not dec.allocations:
             return legs + [("suspense", -line.amount)]
         for inv_id, applied in dec.allocations:
