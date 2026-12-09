@@ -12,7 +12,7 @@ flowchart LR
     R -->|one explanation| L[(Double-entry ledger<br/>+ hash-chained audit)]
     R -->|unsure| Q[Review queue]
     Q --> AG[LLM agent: proposes only]
-    AG --> H[Person approves --by]
+    AG --> H[A named person approves]
     H --> L
 ```
 
