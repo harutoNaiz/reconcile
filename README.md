@@ -205,6 +205,8 @@ the file's own totals, decide which amount column is money in and the sign conve
 stays null and is flagged, and approval refuses nulls. Three gates run before any import, each naming file lines:
 balance continuity, duplicate rows, and totals against the footer.
 
+Try it on the two synthetic exports in [`examples/`](examples/): `onboard_ready.csv` maps cleanly, and `onboard_flagged.csv` fails balance continuity at line 19. The walkthrough, with expected output, is in [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md#demo-onboarding-a-customers-bank-export-about-60-seconds).
+
 Measured on 40 seeded synthetic export formats ([evals/ONBOARDING.md](evals/ONBOARDING.md)); 32 use header spellings
 the rules have never seen:
 
@@ -225,7 +227,7 @@ uses the same gates and fills in with a key (`bash scripts/llm_evals.sh`).
 
 ```bash
 pip install pytest
-python -m pytest -q                        # 109 tests: rules, ledger, agent, approval, webhooks, onboarding
+python -m pytest -q                        # 112 tests: rules, ledger, agent, approval, webhooks, onboarding
 python -m reconcile demo                   # synth + import + reconcile + score into ./data
 python -m reconcile review                 # what is in suspense, and why
 python -m reconcile run                    # safe to run again: nothing new is posted

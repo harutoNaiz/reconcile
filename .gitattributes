@@ -1,0 +1,2 @@
+# Demo bank exports: exact bytes matter (CRLF, BOM), so git must not convert line endings
+examples/*.csv -text
