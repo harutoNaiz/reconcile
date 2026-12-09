@@ -1,5 +1,7 @@
 # reconcile
 
+[![ci](https://github.com/harutoNaiz/reconcile/actions/workflows/ci.yml/badge.svg)](https://github.com/harutoNaiz/reconcile/actions/workflows/ci.yml) [![quickstart](https://github.com/harutoNaiz/reconcile/actions/workflows/quickstart.yml/badge.svg)](https://github.com/harutoNaiz/reconcile/actions/workflows/quickstart.yml)
+
 Matches incoming bank credits to invoices and posts them to a double-entry ledger, with rules that send anything
 uncertain to a person instead of guessing. A wrong match is worse than no match: the books look right and aren't.
 
@@ -37,6 +39,7 @@ python -m reconcile onboard examples/onboard_flagged.csv    # a bank export with
 ```
 
 CI runs this block literally from a fresh clone on every README change ([quickstart](.github/workflows/quickstart.yml)): under a second on a GitHub runner, pip install included.
+With Docker, the webhook service and Postgres: `docker compose up --build`, then `curl localhost:8000/health`. CI starts the same stack on every push (the `docker` job in [ci](.github/workflows/ci.yml)).
 Everything else (tests, the agent, the service, the MCP server) is under [Run it](#run-it).
 
 ## What it does
