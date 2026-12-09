@@ -1,0 +1,34 @@
+# Runs the README's "Run it in 60 seconds" block literally, in an empty directory, from a fresh clone.
+# If the README and the code drift apart, this fails.
+name: quickstart
+
+on:
+  push:
+    branches: [main]
+    paths: [README.md, .github/workflows/quickstart.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  readme:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Extract the quickstart block from README.md
+        run: |
+          awk '/^## Run it in 60 seconds/{f=1} f && /^```bash/{b=1; next} b && /^```/{exit} b' README.md > "$RUNNER_TEMP/quickstart.sh"
+          test -s "$RUNNER_TEMP/quickstart.sh"
+          cat "$RUNNER_TEMP/quickstart.sh"
+      - name: Run it, literally, in an empty directory
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir fresh && cd fresh
+          start=$(date +%s)
+          bash -ex "$RUNNER_TEMP/quickstart.sh"
+          echo "quickstart took $(( $(date +%s) - start ))s (including pip install)" | tee -a "$GITHUB_STEP_SUMMARY"
