@@ -208,7 +208,9 @@ balance continuity, duplicate rows, and totals against the footer.
 Try it on the two synthetic exports in [`examples/`](examples/): `onboard_ready.csv` maps cleanly, and `onboard_flagged.csv` fails balance continuity at line 19. The walkthrough, with expected output, is in [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md#demo-onboarding-a-customers-bank-export-about-60-seconds).
 
 Measured on 40 seeded synthetic export formats ([evals/ONBOARDING.md](evals/ONBOARDING.md)); 32 use header spellings
-the rules have never seen:
+the rules have never seen.
+Synthetic data. References use real public IFSC bank prefixes for realism; no affiliation with any bank; no real
+accounts. (The two files in `examples/` use fictional codes instead.)
 
 | split | formats | ready and right | **wrong, silently accepted** | sent to a person | injected data errors named by line |
 |---|---|---|---|---|---|
