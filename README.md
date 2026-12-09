@@ -1,15 +1,42 @@
 # reconcile
 
-Match bank credits to invoices and post them to a double-entry ledger, with rules that would rather ask a human than
-guess.
+Matches incoming bank credits to invoices and posts them to a double-entry ledger, with rules that send anything
+uncertain to a person instead of guessing. A wrong match is worse than no match: the books look right and aren't.
 
-Reconciliation is the boring core of every payments and accounting system: money arrives with a half-typed reference
-(`inv 1001`, `INV-1010` for `INV-1001`), short by TDS, in two parts, three invoices at once, or in dollars minus bank
-charges. The expensive mistake is not leaving a credit unmatched. It is matching it to the wrong invoice, because then
-the books look right and are not.
+```mermaid
+flowchart LR
+    A[Customer's bank export] --> B[Onboard: column mapping + gates<br/>a person approves]
+    B --> C[Import, idempotent]
+    W[Gateway webhooks<br/>Razorpay, Stripe] --> L
+    C --> R[Rules: exact, typo, partial,<br/>TDS, FX, bundle]
+    R -->|one explanation| L[(Double-entry ledger<br/>+ hash-chained audit)]
+    R -->|unsure| Q[Review queue]
+    Q --> AG[LLM agent: proposes only]
+    AG --> H[Person approves --by]
+    H --> L
+```
 
-Milestone 1 is the deterministic core. Milestone 2 adds an LLM agent that works only on the review queue the rules
-leave behind, and can only propose.
+| What was measured | Result |
+|---|---|
+| Rules on 261 synthetic bank credits (seed 7; seeds 1-5, 11, 42 agree) | **224 matched, 37 sent to review, 0 wrong** |
+| Onboarding 40 synthetic bank-export formats (32 with unseen headers) | 24 ready and right, 16 sent to a person, **0 wrong and silently accepted** |
+| Gateway webhooks: duplicates, out-of-order, crash mid-transaction, replay, forged signature | ledger balances identical in every case |
+
+The data is synthetic and the generator shares an author with the rules, so "0 wrong" shows the rules refuse what
+they should on these failure modes, not how they'd do on a real bank's statements.
+
+## Run it in 60 seconds
+
+Python 3.10+, standard library only:
+
+```bash
+git clone https://github.com/harutoNaiz/reconcile && cd reconcile
+python -m reconcile demo                                # synthetic books: import, match, score -> ./data
+python -m reconcile review                              # what went to review, and why
+python -m reconcile onboard examples/onboard_flagged.csv    # a bank export with a broken balance on line 19
+```
+
+Everything else (tests, the agent, the service, the MCP server) is under [Run it](#run-it).
 
 ## What it does
 
@@ -266,3 +293,9 @@ synthetic.
    mapping, a phased rollout (replay, shadow, propose-only, narrow auto-post), what not to automate, metrics.
 6. **Onboarding a customer's export.** Proposed column mapping with evidence, flags instead of guesses, gates that
    name lines, approval with `--by`; 40-format eval, LLM proposer tier pending a key. Done.
+
+## AI assistance
+
+Built with Claude Code (Anthropic's coding agent), which wrote most of the code, experiments and docs. I set the
+goals and the rules it works under: synthetic or public data only, no number without a committed result behind it,
+real commit dates. Why each design choice was made is in [DECISIONS.md](DECISIONS.md).
