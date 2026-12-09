@@ -36,6 +36,7 @@ python -m reconcile review                              # what went to review, a
 python -m reconcile onboard examples/onboard_flagged.csv    # a bank export with a broken balance on line 19
 ```
 
+CI runs this block literally from a fresh clone on every README change ([quickstart](.github/workflows/quickstart.yml)): under a second on a GitHub runner, pip install included.
 Everything else (tests, the agent, the service, the MCP server) is under [Run it](#run-it).
 
 ## What it does
