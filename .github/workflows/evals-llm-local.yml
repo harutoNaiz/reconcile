@@ -15,6 +15,9 @@ on:
       nudge:
         description: "true = ask once more for a tool call after a text answer (results kept as <model>+nudge)"
         default: "false"
+      payer_check:
+        description: "true = refuse proposals whose narration doesn't name the customer or invoice (<model>...+payercheck)"
+        default: "false"
 
 permissions:
   contents: read
@@ -61,13 +64,14 @@ jobs:
           SEED: ${{ matrix.seed }}
           SET: ${{ matrix.set }}
           NUDGE: ${{ inputs.nudge }}
+          PAYER_CHECK: ${{ inputs.payer_check }}
         run: |
           python -m reconcile eval --model "$MODEL" --seeds "$SEED" $([ "$SET" = heldout ] && echo --heldout) \
-            $([ "$NUDGE" = true ] && echo --nudge)
+            $([ "$NUDGE" = true ] && echo --nudge) $([ "$PAYER_CHECK" = true ] && echo --payer-check)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: agent-${{ matrix.set }}-seed${{ matrix.seed }}${{ inputs.nudge == 'true' && '-nudge' || '' }}
+          name: agent-${{ matrix.set }}-seed${{ matrix.seed }}${{ inputs.nudge == 'true' && '-nudge' || '' }}${{ inputs.payer_check == 'true' && '-payercheck' || '' }}
           path: |
             evals/results/*.jsonl
             model.digest

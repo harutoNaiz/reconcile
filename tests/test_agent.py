@@ -257,3 +257,24 @@ def test_finish_nudge_asks_once_for_a_tool_call_after_a_text_answer():
     r = investigate(Scripted([text, text, call("flag_for_human", reason="x")]), book(inv("INV-1001", 1)), LINE, "", {},
                     nudge=True)
     assert r.outcome == "no_decision" and r.nudged
+
+
+def test_payer_evidence_needs_the_customer_or_the_invoice_number_in_the_narration():
+    from reconcile.agent import payer_evidence
+    assert payer_evidence("NEFT/N123/KAVERI TEX PVT LTD", "INV-1001", "Kaveri Textiles")         # alias
+    assert payer_evidence("UPI/kaveritextil@okaxis/payment", "INV-1001", "Kaveri Textiles")      # UPI handle
+    assert payer_evidence("UPI/ravi.k@okicici/BILL NO 1023", "INV-1023", "Asha Traders")         # invoice number
+    assert not payer_evidence("NEFT/N596411093/SUNRISE AGENCIES/PAYMENT", "INV-1120", "Narmada Papers")
+    assert not payer_evidence("NEFT/N1/SUNRISE TRADERS/PAYMENT", "INV-1", "Asha Traders")        # generic word only
+    assert not payer_evidence("NEFT/N10234/X/PAYMENT", "INV-1023", "Asha Traders")               # digits inside a UTR
+
+
+def test_payer_check_refuses_a_proposal_for_a_customer_the_narration_never_names():
+    line = Line("U9", date(2026, 11, 1), 5000000, "NEFT/N1/SUNRISE AGENCIES/PAYMENT")
+    proposal = propose(("INV-1001", "50000.00"))
+    r = investigate(Scripted([proposal, call("flag_for_human", reason="payer unknown")]), book(inv("INV-1001", 5000000)),
+                    line, "", {}, payer_check=True)
+    assert r.outcome == "flagged" and r.payer_refusals == [[("INV-1001", 5000000)]]
+    # without the check the same proposal goes through
+    r = investigate(Scripted([proposal]), book(inv("INV-1001", 5000000)), line, "", {})
+    assert r.outcome == "proposed"

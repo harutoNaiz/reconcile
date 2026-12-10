@@ -47,7 +47,7 @@ def results_file(agent_name: str, heldout: bool = False) -> Path:
 
 
 def run(agent_name: str, provider, seeds, n_invoices=300, min_confidence=0.8, usd_per_mtok=(0.0, 0.0),
-        heldout=False, nudge=False) -> Path:
+        heldout=False, nudge=False, payer_check=False) -> Path:
     RESULTS.mkdir(parents=True, exist_ok=True)
     out = results_file(agent_name, heldout)
     done = set()
@@ -73,12 +73,13 @@ def run(agent_name: str, provider, seeds, n_invoices=300, min_confidence=0.8, us
                 elif agent_name == OldestFirst.name:
                     r = OldestFirst().decide(book, line)
                 else:
-                    r = investigate(provider, book, line, reason, history, min_confidence, nudge=nudge)
+                    r = investigate(provider, book, line, reason, history, min_confidence, nudge=nudge,
+                                    payer_check=payer_check)
                 kind, t = truth[line.utr]
                 row = {"model": agent_name, "prompt_sha": None if agent_name.startswith("baseline:") else PROMPT_SHA,
                        "set": "heldout" if heldout else "dev", "seed": seed, "utr": line.utr, "kind": kind, "grade": grade(t, r),
                        "outcome": r.outcome, "truth": t, "proposal": r.allocations, "tds": r.tds,
-                       "confidence": r.confidence, "steps": r.steps, "invalid_proposals": r.invalid_proposals, "nudged": r.nudged,
+                       "confidence": r.confidence, "steps": r.steps, "invalid_proposals": r.invalid_proposals, "nudged": r.nudged, "payer_refusals": r.payer_refusals,
                        "prompt_tokens": r.prompt_tokens, "completion_tokens": r.completion_tokens,
                        "latency_s": r.latency_s,
                        "cost_usd": (r.prompt_tokens * usd_per_mtok[0] + r.completion_tokens * usd_per_mtok[1]) / 1e6,

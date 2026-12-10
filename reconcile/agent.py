@@ -14,6 +14,7 @@ is read from an environment variable named on the command line. Keys never go in
 import hashlib
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import date
@@ -71,7 +72,23 @@ FINISH_NUDGE = ("You haven't finished. Call exactly one tool now: propose_alloca
 
 
 # ---- validation (the agent cannot get past this) ----------------------------------------------------------------
-def validate(book: Book, line: Line, allocs: list, tds_: int) -> list:
+# Words that say what kind of business it is, not which one: "Asha Traders" and "Sunrise Traders" share "TRADERS".
+_GENERIC = {"PVT", "PRIVATE", "LTD", "LIMITED", "LLP", "INC", "LLC", "COMPANY", "AND", "THE", "TRADERS", "TRADING",
+            "AGENCIES", "AGENCY", "ENTERPRISES", "INDUSTRIES", "SERVICES", "SOLUTIONS", "FOODS", "AGRO", "PAYMENT"}
+
+
+def payer_evidence(narration: str, invoice_id: str, customer: str) -> bool:
+    """Does the bank line tie this credit to the invoice's customer? Either the invoice number is in the narration
+    ("BILL NO 1023" for INV-1023), or a distinctive word of the customer's name is (which also covers UPI handles such
+    as kaveritextil@okaxis). Without either, the payer could be anyone whose payment happens to match the amount."""
+    text = narration.upper()
+    number = invoice_id.rsplit("-", 1)[-1]
+    if number.isdigit() and re.search(rf"\b{number}\b", text):
+        return True
+    return any(w in text for w in re.findall(r"[A-Z]{4,}", customer.upper()) if w not in _GENERIC)
+
+
+def validate(book: Book, line: Line, allocs: list, tds_: int, payer_check: bool = False) -> list:
     errors, seen = [], set()
     if not allocs:
         return ["no allocations"]
@@ -87,6 +104,9 @@ def validate(book: Book, line: Line, allocs: list, tds_: int) -> list:
             errors.append(f"{inv_id} is a {inv.currency} invoice; only INR invoices can be proposed")
         if inv.issued > line.date:
             errors.append(f"{inv_id} was issued on {inv.issued}, after the money arrived on {line.date}")
+        if payer_check and not payer_evidence(line.narration, inv_id, inv.customer):
+            errors.append(f"nothing in the bank narration ties this credit to {inv.customer}, the customer of {inv_id} "
+                          f"(no invoice number, no name). An amount match alone isn't evidence of who paid: flag it")
         if applied <= 0:
             errors.append(f"{inv_id}: amount must be positive")
         elif applied > book.open[inv_id]:
@@ -141,6 +161,7 @@ class Result:
     latency_s: float = 0.0
     invalid_proposals: int = 0
     nudged: bool = False
+    payer_refusals: list = field(default_factory=list)  # proposals the payer check refused: [[(invoice_id, paise)]]
     transcript: list = field(default_factory=list)
 
 
@@ -210,7 +231,7 @@ class Scripted:
 
 # ---- the loop ---------------------------------------------------------------------------------------------------
 def investigate(provider, book: Book, line: Line, reason: str, history: dict, min_confidence: float = 0.8,
-                max_steps: int = 8, nudge: bool = False) -> Result:
+                max_steps: int = 8, nudge: bool = False, payer_check: bool = False) -> Result:
     tools = Tools(book, line, history)
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": (
         f"Credit on {line.date}: {rupees(line.amount)} rupees.\n"
@@ -236,7 +257,7 @@ def investigate(provider, book: Book, line: Line, reason: str, history: dict, mi
                 for c in reply.tool_calls]})
             done = False
             for c in reply.tool_calls:
-                out, done = _dispatch(tools, c, res, book, line, min_confidence)
+                out, done = _dispatch(tools, c, res, book, line, min_confidence, payer_check)
                 res.transcript.append({"tool": c.name, "args": c.arguments[:500], "result": str(out)[:500]})
                 messages.append({"role": "tool", "tool_call_id": c.id, "content": json.dumps(out, default=str)})
                 if done:
@@ -251,7 +272,8 @@ def investigate(provider, book: Book, line: Line, reason: str, history: dict, mi
     return res
 
 
-def _dispatch(tools: Tools, c: ToolCall, res: Result, book: Book, line: Line, min_confidence: float):
+def _dispatch(tools: Tools, c: ToolCall, res: Result, book: Book, line: Line, min_confidence: float,
+              payer_check: bool = False):
     try:
         args = json.loads(c.arguments or "{}")
         if not isinstance(args, dict):
@@ -265,9 +287,11 @@ def _dispatch(tools: Tools, c: ToolCall, res: Result, book: Book, line: Line, mi
         if c.name == "propose_allocation":
             allocs = [(a["invoice_id"].strip().upper(), to_minor(str(a["amount"]))) for a in args["allocations"]]
             tds_ = to_minor(str(args["tds"])) if args.get("tds") else 0
-            errors = validate(book, line, allocs, tds_)
+            errors = validate(book, line, allocs, tds_, payer_check)
             if errors:
                 res.invalid_proposals += 1
+                if payer_check and not validate(book, line, allocs, tds_):  # refused by the payer check alone
+                    res.payer_refusals.append(allocs)
                 return {"rejected": errors, "hint": "fix it, or call flag_for_human"}, False
             conf = float(args.get("confidence", 0))
             res.allocations, res.tds, res.confidence = allocs, tds_, conf
