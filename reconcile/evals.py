@@ -101,8 +101,9 @@ def pct(n, d):
 
 
 def report() -> str:
-    rows = [json.loads(l) for p in sorted(RESULTS.glob("*.jsonl")) for l in p.read_text(encoding="utf-8").splitlines()
-            if l.strip()]
+    # The onboarding eval keeps its rows in the same folder (onboard_*.jsonl); they aren't review-queue results.
+    rows = [json.loads(l) for p in sorted(RESULTS.glob("*.jsonl")) if not p.name.startswith("onboard_")
+            for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
     if not rows:
         raise SystemExit("no eval results yet: run `python -m reconcile eval --model baseline:oldest-first` first")
     by = collections.defaultdict(list)

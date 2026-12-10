@@ -228,3 +228,18 @@ def test_oldest_first_baseline():
     b = book(inv("INV-1001", 100, issued=date(2026, 9, 5)), inv("INV-1002", 100, issued=date(2026, 10, 5)))
     r = OldestFirst().decide(b, Line("U", D, 100, "UPI/kaveritextil@okaxis/payment"))
     assert r.allocations == [("INV-1001", 100)]
+
+
+def test_eval_report_ignores_the_onboarding_rows_in_the_same_folder(tmp_path, monkeypatch):
+    # The onboarding eval writes onboard_*.jsonl next to the review-queue results; its rows have no "model".
+    # eval-report crashed on them (KeyError) until this was fixed; CI ran the eval in an empty folder and missed it.
+    import json
+    from reconcile import evals
+    monkeypatch.setattr(evals, "ROOT", tmp_path)  # report() also writes ROOT/RESULTS.md: keep it in tmp
+    monkeypatch.setattr(evals, "RESULTS", tmp_path)
+    (tmp_path / "onboard_baseline_rules.jsonl").write_text(json.dumps({"fields": {}, "gates_failed": []}) + "\n")
+    (tmp_path / "baseline_rules-only.jsonl").write_text(json.dumps(
+        {"model": "baseline:rules-only", "set": "dev", "seed": 1, "utr": "U1", "kind": "alias", "grade": "flagged",
+         "outcome": "flagged", "prompt_tokens": 0, "completion_tokens": 0, "latency_s": 0.0, "cost_usd": 0.0,
+         "invalid_proposals": 0, "steps": 0, "confidence": 0.0}) + "\n")
+    assert "baseline:rules-only" in evals.report()
