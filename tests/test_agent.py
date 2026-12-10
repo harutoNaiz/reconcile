@@ -1,4 +1,5 @@
 import json
+import os
 from datetime import date
 
 import pytest
@@ -178,6 +179,39 @@ def test_approval_rechecks_against_the_current_books(led):
     with pytest.raises(ValueError, match="more than its open"):
         led.approve(utr, by="tester")
 
+
+
+@pytest.mark.skipif(bool(os.environ.get("RECONCILE_TEST_PG")), reason="SQLite write lock; Postgres uses BOOKS_LOCK")
+def test_approval_check_and_post_are_one_transaction(led, db_url, monkeypatch):
+    """A second writer settling the same invoice while approve() validates must not slip in between the check and the
+    write: before the fix both posted, and the invoice was settled twice."""
+    import sqlite3
+
+    import reconcile.agent as agent
+
+    data, led = led
+    run_queue(led, oracle(data, led))
+    utr, allocs = led.con.execute("SELECT utr, allocations FROM proposals WHERE status = 'proposed' LIMIT 1").fetchone()
+    inv_id = json.loads(allocs)[0][0]
+    other = Ledger(db_url)
+    other.con.raw.execute("PRAGMA busy_timeout = 100")
+    real_validate, blocked = agent.validate, []
+
+    def validate_while_someone_settles(book, line, allocations, tds):
+        open_ = other.book().open[inv_id]
+        try:
+            with other.con:
+                other.post("manual:race", D, "manual", "", [("bank", open_),
+                           (f"ar:{other.book().invoices[inv_id].customer}", -open_)], [(inv_id, open_)])
+        except sqlite3.OperationalError:  # "database is locked": approve() holds the write lock
+            blocked.append(True)
+        return real_validate(book, line, allocations, tds)
+
+    monkeypatch.setattr(agent, "validate", validate_while_someone_settles)
+    led.approve(utr, by="tester")
+    assert led.book().open[inv_id] >= 0, "invoice settled more than once"
+    assert blocked == [True]
+    other.close()
 
 # ---- evals -------------------------------------------------------------------------------------------------------
 def test_grading():

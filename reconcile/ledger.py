@@ -236,22 +236,25 @@ class Ledger:
 
     def approve(self, utr: str, by: str) -> bool:
         """Post a proposal: move the credit out of suspense into the receivables it settles. Checked again first,
-        because the books may have moved since the agent proposed it."""
+        because the books may have moved since the agent proposed it. The check and the posting share one
+        transaction under the books lock, as in reconcile(): otherwise a webhook or a second approval could settle
+        the same invoice between the check and the write, and both would post."""
         from .agent import validate  # avoid an import cycle
-        row = self.con.execute("SELECT allocations, tds FROM proposals WHERE utr = ? AND status = 'proposed'",
-                               (utr,)).fetchone()
-        if not row:
-            return False
-        allocs, tds_ = [tuple(a) for a in json.loads(row[0])], row[1]
-        line = next(l for l, _ in self.review_items() if l.utr == utr)
-        book = self.book()
-        errors = validate(book, line, allocs, tds_)
-        if errors:
-            raise ValueError("; ".join(errors))
-        legs = [("suspense", line.amount)] + [(f"ar:{book.invoices[i].customer}", -a) for i, a in allocs]
-        if tds_:
-            legs.append(("tds_receivable", tds_))
         with self.con:
+            self.con.lock(BOOKS_LOCK)
+            row = self.con.execute("SELECT allocations, tds FROM proposals WHERE utr = ? AND status = 'proposed'",
+                                   (utr,)).fetchone()
+            if not row:
+                return False
+            allocs, tds_ = [tuple(a) for a in json.loads(row[0])], row[1]
+            line = next(l for l, _ in self.review_items() if l.utr == utr)
+            book = self.book()
+            errors = validate(book, line, allocs, tds_)
+            if errors:
+                raise ValueError("; ".join(errors))
+            legs = [("suspense", line.amount)] + [(f"ar:{book.invoices[i].customer}", -a) for i, a in allocs]
+            if tds_:
+                legs.append(("tds_receivable", tds_))
             if not self.post(f"resolve:{utr}", line.date, "approved", f"approved by {by}", legs, allocs):
                 return False
             self.con.execute("DELETE FROM review_queue WHERE utr = ?", (utr,))
