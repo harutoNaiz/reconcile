@@ -1,0 +1,70 @@
+# The review-queue agent with a local model: no API key, no spend. Ollama on CPU runners, one job per seed and set.
+# Download the artifacts, concatenate the shards into evals/results/<model>.jsonl and .heldout.jsonl, then
+# `python -m reconcile eval-report`. Protocol and predictions: evals/PROTOCOL_LLM_LOCAL.md.
+name: evals-llm-local
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Ollama model tag
+        default: qwen3:4b-instruct
+      seeds:
+        description: JSON list of seeds
+        default: "[1, 2, 3, 4, 5]"
+
+permissions:
+  contents: read
+
+env:
+  OLLAMA_VERSION: v0.40.21
+  # sha256 of ollama-linux-amd64.tar.zst, from the release's sha256sum.txt
+  OLLAMA_SHA256: cd138f8e33433ad7d5c227859e7dc04f6333e69fb1ad1729da5d972602064d7b
+
+jobs:
+  shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(inputs.seeds) }}
+        set: [dev, heldout]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[agent]"
+      - name: Install Ollama (pinned release, checksum verified)
+        run: |
+          curl -fsSL -o ollama.tar.zst \
+            "https://github.com/ollama/ollama/releases/download/${OLLAMA_VERSION}/ollama-linux-amd64.tar.zst"
+          echo "${OLLAMA_SHA256}  ollama.tar.zst" | sha256sum -c -
+          sudo tar --zstd -xf ollama.tar.zst -C /usr
+          rm ollama.tar.zst
+      - name: Start Ollama and pull the model
+        env:
+          MODEL: ${{ inputs.model }}
+        run: |
+          OLLAMA_NUM_PARALLEL=1 OLLAMA_KEEP_ALIVE=-1 nohup ollama serve > ollama.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf localhost:11434/api/version && break; sleep 1; done
+          ollama pull "$MODEL"
+          curl -s localhost:11434/api/tags | python -c "import json,sys; print([(m['name'], m['digest']) for m in json.load(sys.stdin)['models']])" | tee model.digest
+          echo "$(nproc) vCPU, $(lscpu | sed -n 's/^Model name: *//p')" | tee host.txt
+      - name: Run the agent on this seed's review queue
+        env:
+          MODEL: ${{ inputs.model }}
+          SEED: ${{ matrix.seed }}
+          SET: ${{ matrix.set }}
+        run: |
+          python -m reconcile eval --model "$MODEL" --seeds "$SEED" $([ "$SET" = heldout ] && echo --heldout)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agent-${{ matrix.set }}-seed${{ matrix.seed }}
+          path: |
+            evals/results/*.jsonl
+            model.digest
+            host.txt
+            ollama.log
