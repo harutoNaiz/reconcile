@@ -87,5 +87,5 @@ jobs:
           pip install -q "..[service]"
           python -m reconcile demo --out /tmp/demo > /dev/null
           RECONCILE_DB=/tmp/demo/ledger.db RECONCILE_ADMIN_TOKEN=ci-admin uvicorn reconcile.service:app --port 8000 &
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 localhost:8000/health
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 localhost:8000/health
           node e2e/stdio.e2e.ts
