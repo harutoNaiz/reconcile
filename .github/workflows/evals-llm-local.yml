@@ -12,6 +12,9 @@ on:
       seeds:
         description: JSON list of seeds
         default: "[1, 2, 3, 4, 5]"
+      nudge:
+        description: "true = ask once more for a tool call after a text answer (results kept as <model>+nudge)"
+        default: "false"
 
 permissions:
   contents: read
@@ -57,12 +60,14 @@ jobs:
           MODEL: ${{ inputs.model }}
           SEED: ${{ matrix.seed }}
           SET: ${{ matrix.set }}
+          NUDGE: ${{ inputs.nudge }}
         run: |
-          python -m reconcile eval --model "$MODEL" --seeds "$SEED" $([ "$SET" = heldout ] && echo --heldout)
+          python -m reconcile eval --model "$MODEL" --seeds "$SEED" $([ "$SET" = heldout ] && echo --heldout) \
+            $([ "$NUDGE" = true ] && echo --nudge)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: agent-${{ matrix.set }}-seed${{ matrix.seed }}
+          name: agent-${{ matrix.set }}-seed${{ matrix.seed }}${{ inputs.nudge == 'true' && '-nudge' || '' }}
           path: |
             evals/results/*.jsonl
             model.digest

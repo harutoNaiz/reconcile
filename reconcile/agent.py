@@ -64,6 +64,11 @@ TOOLS = [
 # and so it is visible whether the prompt changed after an eval set was written.
 PROMPT_SHA = hashlib.sha256((SYSTEM + json.dumps(TOOLS, sort_keys=True)).encode()).hexdigest()[:12]
 
+# A harness fix, not a prompt change (PROMPT_SHA stays the same): when the model answers in text without calling a
+# tool, ask once more for the decision. The first local-model run ended 98 of 120 items that way (no_decision).
+FINISH_NUDGE = ("You haven't finished. Call exactly one tool now: propose_allocation if the evidence is conclusive, "
+                "or flag_for_human with your reason if it isn't.")
+
 
 # ---- validation (the agent cannot get past this) ----------------------------------------------------------------
 def validate(book: Book, line: Line, allocs: list, tds_: int) -> list:
@@ -135,6 +140,7 @@ class Result:
     completion_tokens: int = 0
     latency_s: float = 0.0
     invalid_proposals: int = 0
+    nudged: bool = False
     transcript: list = field(default_factory=list)
 
 
@@ -204,7 +210,7 @@ class Scripted:
 
 # ---- the loop ---------------------------------------------------------------------------------------------------
 def investigate(provider, book: Book, line: Line, reason: str, history: dict, min_confidence: float = 0.8,
-                max_steps: int = 8) -> Result:
+                max_steps: int = 8, nudge: bool = False) -> Result:
     tools = Tools(book, line, history)
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": (
         f"Credit on {line.date}: {rupees(line.amount)} rupees.\n"
@@ -219,6 +225,11 @@ def investigate(provider, book: Book, line: Line, reason: str, history: dict, mi
             res.completion_tokens += reply.completion_tokens
             if not reply.tool_calls:
                 res.outcome, res.rationale = "no_decision", reply.content[:500]
+                if nudge and not res.nudged:
+                    res.nudged = True
+                    messages += [{"role": "assistant", "content": reply.content or ""},
+                                 {"role": "user", "content": FINISH_NUDGE}]
+                    continue
                 break
             messages.append({"role": "assistant", "content": reply.content or None, "tool_calls": [
                 {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.arguments}}

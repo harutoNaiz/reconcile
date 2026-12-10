@@ -243,3 +243,17 @@ def test_eval_report_ignores_the_onboarding_rows_in_the_same_folder(tmp_path, mo
          "outcome": "flagged", "prompt_tokens": 0, "completion_tokens": 0, "latency_s": 0.0, "cost_usd": 0.0,
          "invalid_proposals": 0, "steps": 0, "confidence": 0.0}) + "\n")
     assert "baseline:rules-only" in evals.report()
+
+
+def test_finish_nudge_asks_once_for_a_tool_call_after_a_text_answer():
+    text = Reply("Kaveri has two open invoices of this amount, so this is ambiguous.", [])
+    # without the nudge a text answer ends the item undecided
+    assert investigate(Scripted([text]), book(inv("INV-1001", 1)), LINE, "", {}).outcome == "no_decision"
+    # with it, the model is asked once more and can still flag
+    r = investigate(Scripted([text, call("flag_for_human", reason="two invoices fit")]), book(inv("INV-1001", 1)),
+                    LINE, "", {}, nudge=True)
+    assert r.outcome == "flagged" and r.nudged
+    # only once: a second text answer ends it
+    r = investigate(Scripted([text, text, call("flag_for_human", reason="x")]), book(inv("INV-1001", 1)), LINE, "", {},
+                    nudge=True)
+    assert r.outcome == "no_decision" and r.nudged

@@ -66,12 +66,13 @@ def cmd_approve(a):
 def cmd_eval(a):
     from . import evals
     provider = None if a.model.startswith("baseline:") else provider_from(a)
-    evals.run(a.model, provider, a.seeds, a.invoices, a.min_confidence, (a.usd_in, a.usd_out), a.heldout)
+    name = a.model + ("+nudge" if a.nudge else "")  # results of the nudged harness are kept apart
+    evals.run(name, provider, a.seeds, a.invoices, a.min_confidence, (a.usd_in, a.usd_out), a.heldout, a.nudge)
     print(evals.report())
     if a.max_wrong is not None:
-        wrong, n = evals.wrong_count(a.model, a.heldout)
+        wrong, n = evals.wrong_count(name, a.heldout)
         if wrong > a.max_wrong:
-            sys.exit(f"{a.model}: {wrong} wrong of {n}, more than the allowed {a.max_wrong}")
+            sys.exit(f"{name}: {wrong} wrong of {n}, more than the allowed {a.max_wrong}")
 
 
 def cmd_eval_report(_):
@@ -192,6 +193,7 @@ def main():
     ev.add_argument("--invoices", type=int, default=300)
     ev.add_argument("--heldout", action="store_true", help="add the kinds written after the prompt was frozen")
     ev.add_argument("--max-wrong", type=int, default=None, help="exit 1 if this agent has more wrong proposals (for CI)")
+    ev.add_argument("--nudge", action="store_true", help="when the model answers without a tool call, ask once more")
     model_args(ev)
     sub.add_parser("eval-report", help="evals/results/*.jsonl -> evals/RESULTS.md")
     sub.add_parser("chaos", help="webhook chaos scenarios through the HTTP service (needs fastapi, httpx)")
