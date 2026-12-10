@@ -56,7 +56,7 @@ jobs:
       - run: docker compose up -d --build --wait
       - name: smoke test against Postgres
         run: |
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 localhost:8000/health
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 2 localhost:8000/health
           curl -fsS -X POST -H "Authorization: Bearer ci-only" localhost:8000/runs
           curl -fsS localhost:8000/runs
       - if: always()
