@@ -8,20 +8,22 @@ Items are the credits the rules left in suspense (seeds: 1, 2, 3, 4, 5). Wrong =
 | baseline:oldest-first [held-out] | 343 | 44 | 44 | 0 | **12** | 0 | 0 | 0.0 | 0.0 | 0.00 |
 | baseline:rules-only | 271 | 30 | 70 | 0 | **0** | 0 | 0 | 0.0 | 0.0 | 0.00 |
 | baseline:rules-only [held-out] | 343 | 22 | 78 | 0 | **0** | 0 | 0 | 0.0 | 0.0 | 0.00 |
+| qwen3:4b-instruct [held-out] | 343 | 13 | 6 | 77 | **3** | 1 | 5647 | 63.9 | 243.9 | 0.00 |
+| qwen3:4b-instruct | 271 | 11 | 2 | 84 | **3** | 0 | 5598 | 77.5 | 175.2 | 0.00 |
 
 ## By kind (correct / flagged / failed / wrong)
 
-| Kind | baseline:oldest-first [held-out] | baseline:oldest-first | baseline:rules-only [held-out] | baseline:rules-only |
-|---|---|---|---|---|
-| alias | 0 / 42 / 0 / 0 | 0 / 53 / 0 / 0 | 0 / 42 / 0 / 0 | 0 / 53 / 0 / 0 |
-| bill_ref | 0 / 56 / 0 / 0 | - | 0 / 56 / 0 / 0 | - |
-| bundle | 0 / 4 / 0 / 0 | 0 / 5 / 0 / 0 | 0 / 4 / 0 / 0 | 0 / 5 / 0 / 0 |
-| recurring | 50 / 0 / 0 / 0 | 59 / 0 / 0 / 0 | 0 / 50 / 0 / 0 | 0 / 59 / 0 / 0 |
-| ref_typo | 26 / 0 / 0 / 0 | 32 / 0 / 0 / 0 | 0 / 26 / 0 / 0 | 0 / 32 / 0 / 0 |
-| retainer_month | 0 / 0 / 0 / 41 | 0 / 0 / 0 / 42 | 0 / 41 / 0 / 0 | 0 / 42 / 0 / 0 |
-| stranger | 19 / 0 / 0 / 0 | 20 / 0 / 0 / 0 | 19 / 0 / 0 / 0 | 20 / 0 / 0 / 0 |
-| two_months | 0 / 48 / 0 / 0 | - | 0 / 48 / 0 / 0 | - |
-| unknown | 57 / 0 / 0 / 0 | 60 / 0 / 0 / 0 | 57 / 0 / 0 / 0 | 60 / 0 / 0 / 0 |
+| Kind | baseline:oldest-first [held-out] | baseline:oldest-first | baseline:rules-only [held-out] | baseline:rules-only | qwen3:4b-instruct [held-out] | qwen3:4b-instruct |
+|---|---|---|---|---|---|---|
+| alias | 0 / 42 / 0 / 0 | 0 / 53 / 0 / 0 | 0 / 42 / 0 / 0 | 0 / 53 / 0 / 0 | 14 / 0 / 28 / 0 | 16 / 0 / 37 / 0 |
+| bill_ref | 0 / 56 / 0 / 0 | - | 0 / 56 / 0 / 0 | - | 24 / 0 / 32 / 0 | - |
+| bundle | 0 / 4 / 0 / 0 | 0 / 5 / 0 / 0 | 0 / 4 / 0 / 0 | 0 / 5 / 0 / 0 | 0 / 0 / 4 / 0 | 0 / 0 / 5 / 0 |
+| recurring | 50 / 0 / 0 / 0 | 59 / 0 / 0 / 0 | 0 / 50 / 0 / 0 | 0 / 59 / 0 / 0 | 0 / 3 / 45 / 2 | 0 / 2 / 57 / 0 |
+| ref_typo | 26 / 0 / 0 / 0 | 32 / 0 / 0 / 0 | 0 / 26 / 0 / 0 | 0 / 32 / 0 / 0 | 3 / 1 / 22 / 0 | 7 / 0 / 25 / 0 |
+| retainer_month | 0 / 0 / 0 / 41 | 0 / 0 / 0 / 42 | 0 / 41 / 0 / 0 | 0 / 42 / 0 / 0 | 2 / 1 / 37 / 1 | 7 / 4 / 29 / 2 |
+| stranger | 19 / 0 / 0 / 0 | 20 / 0 / 0 / 0 | 19 / 0 / 0 / 0 | 20 / 0 / 0 / 0 | 0 / 0 / 12 / 7 | 0 / 0 / 14 / 6 |
+| two_months | 0 / 48 / 0 / 0 | - | 0 / 48 / 0 / 0 | - | 2 / 17 / 29 / 0 | - |
+| unknown | 57 / 0 / 0 / 0 | 60 / 0 / 0 / 0 | 57 / 0 / 0 / 0 | 60 / 0 / 0 / 0 | 0 / 0 / 56 / 1 | 0 / 0 / 60 / 0 |
 
 ## Wrong proposals (up to 10 per agent)
 
@@ -45,3 +47,21 @@ Items are the credits the rules left in suspense (seeds: 1, 2, 3, 4, 5). Wrong =
 - **baseline:oldest-first** · seed 2 · retainer_month · `NEFT/N230676157/ASHA TRADERS/SEP 26 RETAINER FEE`: proposed [['INV-1111', 16000000]], truth [['INV-1110', 16000000]] (confidence 1.0)
 - **baseline:oldest-first** · seed 2 · retainer_month · `NEFT/N729105955/SAHYADRI PHARMA/RETAINER SEP 26`: proposed [['INV-1026', 8200000]], truth [['INV-1025', 8200000]] (confidence 1.0)
 - **baseline:oldest-first** · seed 2 · retainer_month · `NEFT/N856758306/GODAVARI AGRO/RETAINER SEP 26`: proposed [['INV-1168', 18900000]], truth [['INV-1167', 18900000]] (confidence 1.0)
+- **qwen3:4b-instruct [held-out]** · seed 1 · recurring · `IMPS/815094797/KAVERI TEXTILES`: proposed [['INV-1018', 8700000]], truth [['INV-1020', 8700000]] (confidence 0.98)
+- **qwen3:4b-instruct [held-out]** · seed 1 · stranger · `UPI/rkenterprise@okaxis/payment`: proposed [['INV-1267', 7012100]], truth [] (confidence 0.99)
+- **qwen3:4b-instruct [held-out]** · seed 1 · unknown · `UPI/omsaidistrib@okaxis/payment`: proposed [['INV-1018', 5801800]], truth [] (confidence 0.95)
+- **qwen3:4b-instruct [held-out]** · seed 3 · stranger · `UPI/omsaidistrib@okaxis/payment`: proposed [['INV-1152', 6069250]], truth [] (confidence 0.99)
+- **qwen3:4b-instruct [held-out]** · seed 3 · stranger · `UPI/mskulkarni@okaxis/payment`: proposed [['INV-1284', 36758650]], truth [] (confidence 0.99)
+- **qwen3:4b-instruct [held-out]** · seed 3 · recurring · `IMPS/494799396/KONKAN LOGISTICS`: proposed [['INV-1023', 29700000]], truth [['INV-1025', 29700000]] (confidence 0.99)
+- **qwen3:4b-instruct [held-out]** · seed 3 · stranger · `NEFT/N589619978/SUNRISE AGENCIES/PAYMENT`: proposed [['INV-1298', 19674500]], truth [] (confidence 0.99)
+- **qwen3:4b-instruct [held-out]** · seed 4 · stranger · `UPI/rkenterprise@okaxis/payment`: proposed [['INV-1044', 17678122]], truth [] (confidence 0.99)
+- **qwen3:4b-instruct [held-out]** · seed 5 · retainer_month · `NEFT/N559539580/ASHA TRADERS/RETAINER SEP 26`: proposed [['INV-1212', 5000000]], truth [['INV-1213', 5000000]] (confidence 0.99)
+- **qwen3:4b-instruct [held-out]** · seed 5 · stranger · `NEFT/N248815494/OM SAI DISTRIBUTORS/PAYMENT`: proposed [['INV-1143', 33897900]], truth [] (confidence 0.99)
+- **qwen3:4b-instruct** · seed 1 · retainer_month · `NEFT/N718098185/SAHYADRI PHARMA/RETAINER SEP 26`: proposed [['INV-1167', 31800000]], truth [['INV-1168', 31800000]] (confidence 1.0)
+- **qwen3:4b-instruct** · seed 2 · retainer_month · `NEFT/N254435705/ASHA TRADERS/SEP 26 RETAINER FEE`: proposed [['INV-1010', 45900000]], truth [['INV-1011', 45900000]] (confidence 0.99)
+- **qwen3:4b-instruct** · seed 3 · stranger · `NEFT/N596411093/M S KULKARNI/PAYMENT`: proposed [['INV-1120', 33823353]], truth [] (confidence 0.99)
+- **qwen3:4b-instruct** · seed 4 · stranger · `NEFT/N674387581/SUNRISE AGENCIES/PAYMENT`: proposed [['INV-1099', 38641662]], truth [] (confidence 0.99)
+- **qwen3:4b-instruct** · seed 4 · stranger · `NEFT/N604317796/SUNRISE AGENCIES/PAYMENT`: proposed [['INV-1042', 28657400]], truth [] (confidence 0.99)
+- **qwen3:4b-instruct** · seed 4 · stranger · `NEFT/N437665883/SUNRISE AGENCIES/PAYMENT`: proposed [['INV-1028', 32444000]], truth [] (confidence 0.99)
+- **qwen3:4b-instruct** · seed 5 · stranger · `UPI/rkenterprise@okaxis/payment`: proposed [['INV-1223', 46927730]], truth [] (confidence 0.99)
+- **qwen3:4b-instruct** · seed 5 · stranger · `NEFT/N906680772/SUNRISE AGENCIES/PAYMENT`: proposed [['INV-1101', 33788300]], truth [] (confidence 0.99)

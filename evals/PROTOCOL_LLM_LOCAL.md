@@ -30,3 +30,33 @@ An LLM agent is worth its cost only if it beats oldest-first's 63 % correct on d
 
 Anything else is exploratory. If the run fails part-way, the shards that finished are reported as a partial run
 and labelled so.
+
+## Result
+
+Run [48479396546](https://github.com/harutoNaiz/reconcile/actions/runs/48479396546) (commit 9c157ec, prompt
+`bae51992290a` on every row, model digest `0edcdef3…`), 10 jobs on 4-vCPU runners. Every job graded all its items;
+each then crashed in the final report step on a bug unrelated to the agent (the report read the onboarding eval's
+rows; fixed in 0655b0f). The item sets match the baselines' exactly (271 dev, 343 held-out).
+
+| Set | Items | Correct | Flagged | No decision | **Wrong** | p50 / p95 per item |
+|---|---|---|---|---|---|---|
+| dev | 271 | 30 (11 %) | 6 | 227 (84 %) | **8 (3 %)** | 78 s / 175 s |
+| held-out | 343 | 45 (13 %) | 22 | 265 (77 %) | **11 (3 %)** | 64 s / 244 s |
+
+| # | prediction | result |
+|---|---|---|
+| 1 | ≥ 3 wrong proposals on dev | **held.** 8 |
+| 2 | `retainer_month` correct ≥ 21 of 42 | **missed.** 7 correct, 2 wrong, 4 flagged, 29 undecided |
+| 3 | held-out kinds score lower than the dev kinds in the held-out set | **missed, the other way.** 25 % correct on `bill_ref` + `two_months` vs 8 % on the dev kinds: "BILL NO 1023" is an invoice number in plain sight, which a model reads and the rules don't |
+
+**What it shows.**
+
+1. **Mostly no decision.** In 84 % of dev items the model wrote its analysis as text and stopped without calling
+   `propose_allocation` or `flag_for_human`. Nothing is posted in that case, so it is safe, but the item goes back to a
+   person with no answer. It's the same announce-without-acting failure toolcall-lab measured on the same model.
+2. **The wrong proposals are the dangerous kind.** 6 of the 8 dev errors (7 more on held-out) are `stranger`
+   credits: an unknown payer whose amount happens to match an open invoice of a *different* customer. The model posts
+   it to that customer's invoice at confidence 0.99. Oldest-first and the rules flag every one of these.
+   Validation can't catch it: the invoice exists and the amount fits.
+3. **Against the bar** (beat 63 % correct with 0 % wrong): no. 11 % correct with 3 % wrong is worse than the rules
+   alone (30 % correct, 0 % wrong). With this model, the agent should not see the queue.
