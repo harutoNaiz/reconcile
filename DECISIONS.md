@@ -53,6 +53,7 @@ Why the code is shaped the way it is, what else was considered, and what to say 
 | Stripe refunds posted as the increase in `amount_refunded`, keyed `stripe_refund:<charge>:<total>` | The event carries a running total, and two refund events can arrive in either order; posting the difference over what's booked is right in both orders | posting the event's total (double counts) or each refund object (needs an extra API call) |
 | Stripe payout matched to the bank credit by amount + "STRIPE" + arrival within 3 days | The payout id doesn't appear on Indian bank statements; Razorpay's UTR does | matching on the payout id (never matches) |
 | Event ids stored as `stripe:<id>` | Both gateways use `evt_...` ids in one table; a collision would silently drop a real event | one table per gateway |
+| `approve()` reads, re-checks and posts in one transaction under the books lock | Between the check and the write, a webhook or a second approval could settle the same invoice; both would pass the check and post. Found in a review on 2026-12-10: the test runs a second connection mid-check, and the old code settled an invoice twice (open balance -₹11,000) | checking first, then opening the transaction (check-then-act) |
 | OpenTelemetry optional; trace id stored with each run | The core stays dependency-free; a run in `/runs` links to its trace | logging only |
 
 ## The MCP server
@@ -147,7 +148,11 @@ come out identical every time."
 16. *Your eval says zero wrong. Do you believe it?* No: the formats come from my own generator. Probing with quirks it
     doesn't make (spreadsheet-mangled UTRs, two accounts in one file) found two silent errors in v1. Those are fixed
     and tested, and v2 was scored on seeds it had never seen. The real check is a customer's own files in shadow mode.
+17. *Two people approve proposals for the same invoice at the same moment. What happens?* The second waits for the
+    books lock, then re-checks against books that already include the first, and is refused if it would over-settle.
+    It wasn't always so: `approve()` used to check before opening its transaction. A review caught it; the test that
+    proves it starts a second connection during the check, and the old code settled the invoice twice.
 
 **Be ready to walk through, line by line:** `matcher.by_ref` (the typo-neighbour refusal), `ledger.post`
-(idempotency), `agent.validate`, `gateway.handle_razorpay` (transaction boundary), `gateway.verify_stripe`, `gateway._stripe_refund`, `db.DB.__exit__`, `service.agent_or_admin`, `mcp/src/server.ts`, `onboard.infer_date_order`,
+(idempotency), `ledger.approve` (check and post under one lock), `agent.validate`, `gateway.handle_razorpay` (transaction boundary), `gateway.verify_stripe`, `gateway._stripe_refund`, `db.DB.__exit__`, `service.agent_or_admin`, `mcp/src/server.ts`, `onboard.infer_date_order`,
 `onboard._amount_layout`, `onboard.continuity`, `onboard.approve`.
