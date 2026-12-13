@@ -156,7 +156,7 @@ retainer months out of three open). Since the prompt never saw them, they test w
 fits the cases its author had in mind. CI fails the build if the rules-only baseline is ever wrong on the eval seeds.
 
 **First model run** (`qwen3:4b-instruct` through Ollama on GitHub Actions CPU runners, no key; predictions committed
-first, results in [`evals/PROTOCOL_LLM_LOCAL.md`](evals/PROTOCOL_LLM_LOCAL.md) and [`evals/PROTOCOL_NUDGE.md`](evals/PROTOCOL_NUDGE.md)):
+first, results in [`evals/PROTOCOL_LLM_LOCAL.md`](evals/PROTOCOL_LLM_LOCAL.md) and [`evals/PROTOCOL_NUDGE.md`](evals/PROTOCOL_NUDGE.md), [`evals/PROTOCOL_PAYER_CHECK.md`](evals/PROTOCOL_PAYER_CHECK.md)):
 
 | Agent | Set | Items | Correct % | Flagged % | No decision % | **Wrong %** |
 |---|---|---|---|---|---|---|
@@ -164,12 +164,16 @@ first, results in [`evals/PROTOCOL_LLM_LOCAL.md`](evals/PROTOCOL_LLM_LOCAL.md) a
 | qwen3:4b-instruct | held-out | 343 | 13 | 6 | 77 | **3** |
 | qwen3:4b-instruct + finish nudge | dev | 271 | 22 | 17 | 53 | **8** |
 | qwen3:4b-instruct + finish nudge | held-out | 343 | 22 | 19 | 53 | **6** |
+| qwen3:4b-instruct + nudge + payer check | dev | 271 | 23 | 19 | 57 | **2** |
+| qwen3:4b-instruct + nudge + payer check | held-out | 343 | 23 | 22 | 52 | **3** |
 
 It fails the bar. Most of the time it writes an analysis and never calls a tool, so nothing happens (safe, useless).
 When it does decide, its typical mistake is the costly one: a payment from an unknown payer whose amount matches
 another customer's invoice gets posted to that invoice at 0.99 confidence (13 of its 19 wrong proposals); the rules
 flag every one of those. Validation can't catch it, because the invoice exists and the amount fits. Asking once more for a tool call when it answers in text (the finish nudge,
-[`evals/PROTOCOL_NUDGE.md`](evals/PROTOCOL_NUDGE.md)) doubles the correct share and nearly triples the wrong count: it acts on more of what it believes, at the same precision. Hosted models
+[`evals/PROTOCOL_NUDGE.md`](evals/PROTOCOL_NUDGE.md)) doubles the correct share and nearly triples the wrong count: it acts on more of what it believes, at the same precision. Refusing any allocation whose bank narration doesn't name the customer or the invoice
+(the payer check, [`evals/PROTOCOL_PAYER_CHECK.md`](evals/PROTOCOL_PAYER_CHECK.md)) removed every unknown-payer error (16 → 0) without losing a correct answer;
+what's left is the right customer's wrong month. Still below the bar: the rules alone are better. Hosted models
 are pending. `scripts/llm_evals.sh` runs every model-dependent eval (dev and held-out sets, the MCP
 tool-selection eval) once a hosted key is set in the environment. The development laptop (7 GB RAM) cannot run a local model with enough headroom at the moment;
 the table will be filled with real runs, not estimates.
