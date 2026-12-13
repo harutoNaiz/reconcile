@@ -62,3 +62,44 @@ invoice among its candidates, so this run mostly measures whether a 4B model fol
 2. **It refuses nothing right:** of all proposals the period check refused, **0** match the label.
 3. **Refusals turn into right answers:** of the items where the period check refused at least one proposal, at least
    **half** end `correct` (rather than flagged, undecided or wrong).
+
+## Result
+
+Run [49129332991](https://github.com/harutoNaiz/reconcile/actions/runs/49129332991) (commit f80c310, prompt
+`bae51992290a`), 10 jobs, all completed on the first attempt; every shard is complete and the item sets match the
+earlier runs (271 / 343).
+
+| Set | Run | Correct | Flagged | No decision | **Wrong** | precision of proposals | p50 / p95 per item |
+|---|---|---|---|---|---|---|---|
+| dev | nudge + payer check | 61 (23 %) | 51 | 154 (57 %) | **5** | 61/66 = 92 % | 75 s / 163 s |
+| dev | nudge + payer + period check | 68 (25 %) | 52 | 151 (56 %) | **0** | 68/68 = 100 % | 82 s / 216 s |
+| held-out | nudge + payer check | 79 (23 %) | 75 | 178 (52 %) | **11** | 79/90 = 88 % | 94 s / 262 s |
+| held-out | nudge + payer + period check | 86 (25 %) | 76 | 179 (52 %) | **2** | 86/88 = 98 % | 95 s / 285 s |
+
+| # | prediction | result |
+|---|---|---|
+| 1 | at most 2 wrong on dev and at most 3 on held-out | **held.** 0 and 2 |
+| 2 | 0 refused proposals match the label | **held.** 19 refused (10 dev, 9 held-out), none correct |
+| 3 | at least half of the items with a period refusal end correct | **missed.** 7 of 19 (dev 5 of 10, held-out 2 of 9) |
+
+**What it shows.**
+
+1. **The wrong-month errors are gone.** `recurring`, `retainer_month` and `two_months` errors: 15 in the payer-check
+   run (5 + 10), **0** here. The check refused 19 proposals on 19 items; after the refusal the model proposed the
+   right invoice 6 times, flagged 10 and left 3 undecided, all safe. One of the 19 was an `unknown` payer's credit
+   (also refused by the payer check), which the model then flagged correctly.
+2. **The refusal mostly turns into a flag, not a fix** (prediction 3). The message names the month and the invoices
+   that bill it, but the 4B model more often gave up than re-proposed. Safe, but a person still does the work.
+3. **Two errors are left, neither about a period.** The same `ref_typo` as before (narration INV-1104, label
+   INV-1140; INV-1104 is another open invoice of the same customer, so the number exempts it), and a new one: an
+   `alias` credit of 385,188.40 posted as a part-payment of INV-1051 (a 389,000.00 retainer) instead of INV-1028,
+   whose open amount is exactly the credit. The same item was correct in the payer-check run, so this is run-to-run
+   variation; neither check looks at it.
+4. **Correct rose by 7 on each set**, but only part of that is the check: 6 items moved through a refusal to the right
+   answer; `stranger` credits flagged correctly also rose (dev 1 → 9, held-out 4 → 7) with no change that targets them.
+5. **Against the bar** (beat 63 % correct with 0 % wrong): still no. 25 % correct with 0-1 % wrong is still below the
+   rules alone (30 % correct, 0 % wrong). Half the queue still ends without a decision; the checks make what the model
+   does decide safer, not more frequent.
+
+**Caveat, again:** the rule reads months the way this repo's generator writes them and assumes an invoice bills the
+month it was issued in; its real-world recall is untested.

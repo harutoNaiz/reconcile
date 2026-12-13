@@ -166,6 +166,8 @@ first, results in [`evals/PROTOCOL_LLM_LOCAL.md`](evals/PROTOCOL_LLM_LOCAL.md) a
 | qwen3:4b-instruct + finish nudge | held-out | 343 | 22 | 19 | 53 | **6** |
 | qwen3:4b-instruct + nudge + payer check | dev | 271 | 23 | 19 | 57 | **2** |
 | qwen3:4b-instruct + nudge + payer check | held-out | 343 | 23 | 22 | 52 | **3** |
+| qwen3:4b-instruct + nudge + payer + period check | dev | 271 | 25 | 19 | 56 | **0** |
+| qwen3:4b-instruct + nudge + payer + period check | held-out | 343 | 25 | 22 | 52 | **1** |
 
 It fails the bar. Most of the time it writes an analysis and never calls a tool, so nothing happens (safe, useless).
 When it does decide, its typical mistake is the costly one: a payment from an unknown payer whose amount matches
@@ -173,7 +175,8 @@ another customer's invoice gets posted to that invoice at 0.99 confidence (13 of
 flag every one of those. Validation can't catch it, because the invoice exists and the amount fits. Asking once more for a tool call when it answers in text (the finish nudge,
 [`evals/PROTOCOL_NUDGE.md`](evals/PROTOCOL_NUDGE.md)) doubles the correct share and nearly triples the wrong count: it acts on more of what it believes, at the same precision. Refusing any allocation whose bank narration doesn't name the customer or the invoice
 (the payer check, [`evals/PROTOCOL_PAYER_CHECK.md`](evals/PROTOCOL_PAYER_CHECK.md)) removed every unknown-payer error (16 → 0) without losing a correct answer;
-what's left is the right customer's wrong month. Still below the bar: the rules alone are better. Hosted models
+what's left is the right customer's wrong month. Refusing an invoice for another month than the narration names, or a newer one when it names none
+(the period check, [`evals/PROTOCOL_PERIOD_CHECK.md`](evals/PROTOCOL_PERIOD_CHECK.md)) removed those too (16 wrong → 2, neither about a period), though after a refusal the model flagged more often than it fixed the proposal. Still below the bar: the rules alone are better. Hosted models
 are pending. `scripts/llm_evals.sh` runs every model-dependent eval (dev and held-out sets, the MCP
 tool-selection eval) once a hosted key is set in the environment. The development laptop (7 GB RAM) cannot run a local model with enough headroom at the moment;
 the table will be filled with real runs, not estimates.
