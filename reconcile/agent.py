@@ -88,7 +88,59 @@ def payer_evidence(narration: str, invoice_id: str, customer: str) -> bool:
     return any(w in text for w in re.findall(r"[A-Z]{4,}", customer.upper()) if w not in _GENERIC)
 
 
-def validate(book: Book, line: Line, allocs: list, tds_: int, payer_check: bool = False) -> list:
+_MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+_MONTH_RE = re.compile(r"\b(JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUNE?|JULY?|AUG(?:UST)?|"
+                       r"SEPT?(?:EMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)\b(?:[ '\-]?(\d{4}|\d{2})\b)?")
+
+
+def named_months(narration: str) -> list:
+    """The billing months a bank narration names, as [(month, year or None)]: "RETAINER SEP 26" -> [(9, 2026)],
+    "RETAINER SEP+NOV 26" -> [(9, None), (11, 2026)] (a year counts only for the month it follows)."""
+    out = []
+    for name, year in _MONTH_RE.findall(narration.upper()):
+        y = int(year) + (2000 if len(year) == 2 else 0) if year else None
+        if (m := (_MONTHS.index(name[:3]) + 1, y)) not in out:
+            out.append(m)
+    return out
+
+
+def _bills(issued: date, months: list) -> bool:
+    return any(issued.month == m and (y is None or issued.year == y) for m, y in months)
+
+
+def period_errors(book: Book, line: Line, allocs: list) -> list:
+    """Right customer, wrong month. A monthly invoice is issued in the month it bills (retainers on the 5th), so:
+    - the narration names a month ("RETAINER SEP 26"): every proposed invoice must have been issued in a named month;
+    - it names none: an invoice may not be chosen over an older open invoice of the same customer and the same open
+      amount (a payment that doesn't say which period it covers settles the oldest first).
+    An invoice whose own number appears in the narration is exempt: the number is more specific than a month."""
+    text, ids, errors = line.narration.upper(), {i for i, _ in allocs}, []
+    months = named_months(line.narration)
+    label = ", ".join(f"{_MONTHS[m - 1]}{f' {y}' if y else ''}" for m, y in months)
+    for inv_id, _ in allocs:
+        inv = book.invoices.get(inv_id)
+        number = inv_id.rsplit("-", 1)[-1]
+        if inv is None or (number.isdigit() and re.search(rf"\b{number}\b", text)):
+            continue
+        same = sorted((i for i, v in book.invoices.items() if v.customer == inv.customer and v.currency == inv.currency
+                       and book.open[i] > 0 and v.issued <= line.date), key=lambda i: (book.invoices[i].issued, i))
+        if months and not _bills(inv.issued, months):
+            billing = [i for i in same if _bills(book.invoices[i].issued, months)]
+            errors.append(f"the narration names {label}, but {inv_id} bills {inv.issued:%b %Y} (issued {inv.issued}). "
+                          f"Open invoices of {inv.customer} for {label}: {', '.join(billing) or 'none'}. "
+                          f"Propose those, or flag it")
+        elif not months:
+            older = [i for i in same if i not in ids and book.open[i] == book.open[inv_id]
+                     and (book.invoices[i].issued, i) < (inv.issued, inv_id)]
+            if older:
+                errors.append(f"the narration names no month and no invoice number, and {inv.customer} has an open "
+                              f"invoice of the same amount older than {inv_id} ({', '.join(older)}). A payment that "
+                              f"doesn't say which period it covers settles the oldest one first: propose that, or flag it")
+    return errors
+
+
+def validate(book: Book, line: Line, allocs: list, tds_: int, payer_check: bool = False,
+             period_check: bool = False) -> list:
     errors, seen = [], set()
     if not allocs:
         return ["no allocations"]
@@ -117,6 +169,8 @@ def validate(book: Book, line: Line, allocs: list, tds_: int, payer_check: bool 
                       f"but the credit is {rupees(line.amount)}")
     if tds_ and not any(tds_ == tds(total, p) for p in TDS_RATES):
         errors.append(f"TDS {rupees(tds_)} is not {', '.join(f'{p}%' for p in TDS_RATES)} of {rupees(total)}")
+    if period_check:
+        errors += period_errors(book, line, allocs)
     return errors
 
 
@@ -162,6 +216,7 @@ class Result:
     invalid_proposals: int = 0
     nudged: bool = False
     payer_refusals: list = field(default_factory=list)  # proposals the payer check refused: [[(invoice_id, paise)]]
+    period_refusals: list = field(default_factory=list)  # proposals the period check refused, same shape
     transcript: list = field(default_factory=list)
 
 
@@ -231,7 +286,8 @@ class Scripted:
 
 # ---- the loop ---------------------------------------------------------------------------------------------------
 def investigate(provider, book: Book, line: Line, reason: str, history: dict, min_confidence: float = 0.8,
-                max_steps: int = 8, nudge: bool = False, payer_check: bool = False) -> Result:
+                max_steps: int = 8, nudge: bool = False, payer_check: bool = False,
+                period_check: bool = False) -> Result:
     tools = Tools(book, line, history)
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": (
         f"Credit on {line.date}: {rupees(line.amount)} rupees.\n"
@@ -257,7 +313,7 @@ def investigate(provider, book: Book, line: Line, reason: str, history: dict, mi
                 for c in reply.tool_calls]})
             done = False
             for c in reply.tool_calls:
-                out, done = _dispatch(tools, c, res, book, line, min_confidence, payer_check)
+                out, done = _dispatch(tools, c, res, book, line, min_confidence, payer_check, period_check)
                 res.transcript.append({"tool": c.name, "args": c.arguments[:500], "result": str(out)[:500]})
                 messages.append({"role": "tool", "tool_call_id": c.id, "content": json.dumps(out, default=str)})
                 if done:
@@ -273,7 +329,7 @@ def investigate(provider, book: Book, line: Line, reason: str, history: dict, mi
 
 
 def _dispatch(tools: Tools, c: ToolCall, res: Result, book: Book, line: Line, min_confidence: float,
-              payer_check: bool = False):
+              payer_check: bool = False, period_check: bool = False):
     try:
         args = json.loads(c.arguments or "{}")
         if not isinstance(args, dict):
@@ -287,11 +343,14 @@ def _dispatch(tools: Tools, c: ToolCall, res: Result, book: Book, line: Line, mi
         if c.name == "propose_allocation":
             allocs = [(a["invoice_id"].strip().upper(), to_minor(str(a["amount"]))) for a in args["allocations"]]
             tds_ = to_minor(str(args["tds"])) if args.get("tds") else 0
-            errors = validate(book, line, allocs, tds_, payer_check)
+            errors = validate(book, line, allocs, tds_, payer_check, period_check)
             if errors:
                 res.invalid_proposals += 1
-                if payer_check and not validate(book, line, allocs, tds_):  # refused by the payer check alone
-                    res.payer_refusals.append(allocs)
+                if not validate(book, line, allocs, tds_):  # valid apart from the checks: record which refused it
+                    if payer_check and validate(book, line, allocs, tds_, payer_check=True):
+                        res.payer_refusals.append(allocs)
+                    if period_check and validate(book, line, allocs, tds_, period_check=True):
+                        res.period_refusals.append(allocs)
                 return {"rejected": errors, "hint": "fix it, or call flag_for_human"}, False
             conf = float(args.get("confidence", 0))
             res.allocations, res.tds, res.confidence = allocs, tds_, conf

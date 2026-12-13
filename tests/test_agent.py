@@ -278,3 +278,40 @@ def test_payer_check_refuses_a_proposal_for_a_customer_the_narration_never_names
     # without the check the same proposal goes through
     r = investigate(Scripted([proposal]), book(inv("INV-1001", 5000000)), line, "", {})
     assert r.outcome == "proposed"
+
+
+def test_named_months_reads_the_billing_months_in_a_narration():
+    from reconcile.agent import named_months
+    assert named_months("NEFT/N1/SAHYADRI PHARMA/RETAINER SEP") == [(9, None)]
+    assert named_months("NEFT/N1/ASHA TRADERS/SEP 26 RETAINER FEE") == [(9, 2026)]
+    assert named_months("NEFT/N1/GODAVARI AGRO/RETAINER SEP+NOV 26") == [(9, None), (11, 2026)]
+    assert named_months("fees for September 2026") == [(9, 2026)]
+    assert named_months("UPI/ravi.k@okicici/RENT SEPT-OCT") == [(9, None), (10, None)]
+    assert named_months("NEFT/N1/DECCAN HARDWARE/MARKET PAYMENT") == []                       # not a month
+    assert named_months("UPI/malabarspice@okaxis/payment") == []
+
+
+def test_period_check_refuses_an_invoice_for_another_month_than_the_narration_names():
+    sep, oct_ = inv("INV-1168", 5000000, issued=date(2026, 9, 5)), inv("INV-1167", 5000000, issued=date(2026, 10, 5))
+    line = Line("U9", D, 5000000, "NEFT/N1/KAVERI TEXTILES/RETAINER SEP 26")
+    proposal = propose(("INV-1167", "50000.00"))
+    r = investigate(Scripted([proposal, propose(("INV-1168", "50000.00"))]), book(sep, oct_), line, "", {},
+                    period_check=True)
+    assert r.period_refusals == [[("INV-1167", 5000000)]]
+    assert "SEP 2026" in r.transcript[0]["result"] and "INV-1168" in r.transcript[0]["result"]
+    assert r.outcome == "proposed" and r.allocations == [("INV-1168", 5000000)]
+    # without the check the same proposal goes through
+    r = investigate(Scripted([proposal]), book(sep, oct_), line, "", {})
+    assert r.outcome == "proposed" and r.allocations == [("INV-1167", 5000000)]
+
+
+def test_period_check_without_a_month_wants_the_oldest_of_equal_open_invoices():
+    from reconcile.agent import validate
+    b = book(inv("INV-1203", 5000000, issued=date(2026, 9, 5)), inv("INV-1201", 5000000, issued=date(2026, 10, 5)))
+    line = Line("U9", D, 5000000, "UPI/kaveritextil@okaxis/payment")
+    assert validate(b, line, [("INV-1201", 5000000)], 0, period_check=True)
+    assert not validate(b, line, [("INV-1203", 5000000)], 0, period_check=True)
+    assert not validate(b, line, [("INV-1201", 5000000)], 0)
+    # the invoice's own number in the narration beats both rules
+    line = Line("U9", D, 5000000, "NEFT/N1/KAVERI TEXTILES/INV-1201 SEP")
+    assert not validate(b, line, [("INV-1201", 5000000)], 0, period_check=True)

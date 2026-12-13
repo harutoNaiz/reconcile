@@ -18,6 +18,9 @@ on:
       payer_check:
         description: "true = refuse proposals whose narration doesn't name the customer or invoice (<model>...+payercheck)"
         default: "false"
+      period_check:
+        description: "true = refuse invoices for another month than the narration names, else not the oldest (<model>...+periodcheck)"
+        default: "false"
 
 permissions:
   contents: read
@@ -65,13 +68,15 @@ jobs:
           SET: ${{ matrix.set }}
           NUDGE: ${{ inputs.nudge }}
           PAYER_CHECK: ${{ inputs.payer_check }}
+          PERIOD_CHECK: ${{ inputs.period_check }}
         run: |
           python -m reconcile eval --model "$MODEL" --seeds "$SEED" $([ "$SET" = heldout ] && echo --heldout) \
-            $([ "$NUDGE" = true ] && echo --nudge) $([ "$PAYER_CHECK" = true ] && echo --payer-check)
+            $([ "$NUDGE" = true ] && echo --nudge) $([ "$PAYER_CHECK" = true ] && echo --payer-check) \
+            $([ "$PERIOD_CHECK" = true ] && echo --period-check)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: agent-${{ matrix.set }}-seed${{ matrix.seed }}${{ inputs.nudge == 'true' && '-nudge' || '' }}${{ inputs.payer_check == 'true' && '-payercheck' || '' }}
+          name: agent-${{ matrix.set }}-seed${{ matrix.seed }}${{ inputs.nudge == 'true' && '-nudge' || '' }}${{ inputs.payer_check == 'true' && '-payercheck' || '' }}${{ inputs.period_check == 'true' && '-periodcheck' || '' }}
           path: |
             evals/results/*.jsonl
             model.digest

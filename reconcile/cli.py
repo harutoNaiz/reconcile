@@ -67,9 +67,10 @@ def cmd_eval(a):
     from . import evals
     provider = None if a.model.startswith("baseline:") else provider_from(a)
     # results of each harness variant are kept apart
-    name = a.model + ("+nudge" if a.nudge else "") + ("+payercheck" if a.payer_check else "")
+    name = (a.model + ("+nudge" if a.nudge else "") + ("+payercheck" if a.payer_check else "")
+            + ("+periodcheck" if a.period_check else ""))
     evals.run(name, provider, a.seeds, a.invoices, a.min_confidence, (a.usd_in, a.usd_out), a.heldout, a.nudge,
-              a.payer_check)
+              a.payer_check, a.period_check)
     print(evals.report())
     if a.max_wrong is not None:
         wrong, n = evals.wrong_count(name, a.heldout)
@@ -198,6 +199,8 @@ def main():
     ev.add_argument("--nudge", action="store_true", help="when the model answers without a tool call, ask once more")
     ev.add_argument("--payer-check", action="store_true",
                     help="refuse proposals whose narration doesn't name the invoice's customer or number")
+    ev.add_argument("--period-check", action="store_true",
+                    help="refuse invoices for another month than the narration names (none named: oldest first)")
     model_args(ev)
     sub.add_parser("eval-report", help="evals/results/*.jsonl -> evals/RESULTS.md")
     sub.add_parser("chaos", help="webhook chaos scenarios through the HTTP service (needs fastapi, httpx)")
