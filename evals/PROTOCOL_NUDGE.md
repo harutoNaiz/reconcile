@@ -52,7 +52,7 @@ Run [48499007605](https://github.com/harutoNaiz/reconcile/actions/runs/484990076
 
 **What it shows.**
 
-1. **The nudge roughly doubles what gets decided, and what gets decided wrong.** Correct 11 % → 22 % on both sets;
+1. **The nudge roughly doubles what gets decided, and what gets decided wrong.** Correct 11 % → 22 % on dev and 13 % → 22 % on held-out;
    wrong 8 → 22 on dev and 11 → 20 on held-out. Precision of the proposals barely moves (79 % → 73 % on dev, 80 % →
    79 % on held-out): it doesn't make the model more careless, it makes it act on more of what it thinks.
 2. **It still mostly doesn't decide.** Half the queue still ends with text and no tool call, even after being told

@@ -20,7 +20,7 @@ flowchart LR
 
 | What was measured | Result |
 |---|---|
-| Rules on 261 synthetic bank credits (seed 7; seeds 1-5, 11, 42 agree) | **224 matched, 37 sent to review, 0 wrong** |
+| Rules on 261 synthetic bank credits (seed 7; seeds 1-5, 11, 42 agree) | **208 matched, 0 wrong; 53 left for a person** (37 the rules couldn't settle, 16 that belong to no invoice) |
 | Onboarding 40 synthetic bank-export formats (32 with unseen headers) | 24 ready and right, 16 sent to a person, **0 wrong and silently accepted** |
 | Gateway webhooks: duplicates, out-of-order, crash mid-transaction, replay, forged signature | ledger balances identical in every case |
 
@@ -38,7 +38,7 @@ python -m reconcile review                              # what went to review, a
 python -m reconcile onboard examples/onboard_flagged.csv    # a bank export with a broken balance on line 19
 ```
 
-CI runs this block literally from a fresh clone on every README change ([quickstart](.github/workflows/quickstart.yml)): under a second on a GitHub runner, pip install included.
+CI runs this block literally from a fresh clone on every README change ([quickstart](.github/workflows/quickstart.yml)): 1-2 s on a GitHub runner, clone included (no install step: standard library only).
 With Docker, the webhook service and Postgres: `docker compose up --build`, then `curl localhost:8000/health`. CI starts the same stack on every push (the `docker` job in [ci](.github/workflows/ci.yml)).
 Everything else (tests, the agent, the service, the MCP server) is under [Run it](#run-it).
 
@@ -101,6 +101,9 @@ overlap. 300 invoices, seed 7:
 | unknown | 12 | 12 | 0 | 0 |
 | stranger | 4 | 4 | 0 | 0 |
 | **all** | **261** | **224** | **37** | **0** |
+
+"Correct" includes the 16 `unknown` and `stranger` credits, whose right answer is to stay unmatched: they go to the
+review queue too, so the rules post 208 credits and leave 53 for a person.
 
 - 56 duplicate lines from the overlapping statements were seen and none posted twice (the ledger's bank balance equals
   the sum of unique credits).
@@ -173,13 +176,12 @@ It fails the bar. Most of the time it writes an analysis and never calls a tool,
 When it does decide, its typical mistake is the costly one: a payment from an unknown payer whose amount matches
 another customer's invoice gets posted to that invoice at 0.99 confidence (13 of its 19 wrong proposals); the rules
 flag every one of those. Validation can't catch it, because the invoice exists and the amount fits. Asking once more for a tool call when it answers in text (the finish nudge,
-[`evals/PROTOCOL_NUDGE.md`](evals/PROTOCOL_NUDGE.md)) doubles the correct share and nearly triples the wrong count: it acts on more of what it believes, at the same precision. Refusing any allocation whose bank narration doesn't name the customer or the invoice
-(the payer check, [`evals/PROTOCOL_PAYER_CHECK.md`](evals/PROTOCOL_PAYER_CHECK.md)) removed every unknown-payer error (16 → 0) without losing a correct answer;
+[`evals/PROTOCOL_NUDGE.md`](evals/PROTOCOL_NUDGE.md)) doubles the correct share (11 → 22 % on dev, 13 → 22 % on held-out) and raises the wrong count from 8 to 22 on dev and from 11 to 20 on held-out: it acts on more of what it believes, at about the same precision. Refusing any allocation whose bank narration doesn't name the customer or the invoice
+(the payer check, [`evals/PROTOCOL_PAYER_CHECK.md`](evals/PROTOCOL_PAYER_CHECK.md)) removed every unknown-payer error (16 → 0); correct answers held overall (134 → 140), though item by item 39 were lost and 45 gained, the run-to-run noise these runs show;
 what's left is the right customer's wrong month. Refusing an invoice for another month than the narration names, or a newer one when it names none
 (the period check, [`evals/PROTOCOL_PERIOD_CHECK.md`](evals/PROTOCOL_PERIOD_CHECK.md)) removed those too (16 wrong → 2, neither about a period), though after a refusal the model flagged more often than it fixed the proposal. Still below the bar: the rules alone are better. Hosted models
 are pending. `scripts/llm_evals.sh` runs every model-dependent eval (dev and held-out sets, the MCP
-tool-selection eval) once a hosted key is set in the environment. The development laptop (7 GB RAM) cannot run a local model with enough headroom at the moment;
-the table will be filled with real runs, not estimates.
+tool-selection eval) once a hosted key is set in the environment. Hosted-model rows will be added from real runs, not estimates.
 
 ## The service: gateway webhooks, Postgres, tracing (milestone 3)
 
@@ -282,7 +284,7 @@ uses the same gates and fills in with a key (`bash scripts/llm_evals.sh`).
 
 ```bash
 pip install pytest
-python -m pytest -q                        # 112 tests: rules, ledger, agent, approval, webhooks, onboarding
+python -m pytest -q                        # 120 tests: rules, ledger, agent, approval, webhooks, onboarding
 python -m reconcile demo                   # synth + import + reconcile + score into ./data
 python -m reconcile review                 # what is in suspense, and why
 python -m reconcile run                    # safe to run again: nothing new is posted
@@ -310,7 +312,7 @@ synthetic.
 ## Roadmap
 
 1. **Core.** Rules, ledger, idempotency, audit, generator, scorer. Done.
-2. **Agent on the review queue.** Propose-only, validated, human approval, cost accounting. Done; model results pending.
+2. **Agent on the review queue.** Propose-only, validated, human approval, cost accounting. Done; a local qwen3:4b-instruct is measured (below the bar), hosted models pending.
 3. **Service and observability.** FastAPI over Postgres, gateway webhooks with a chaos table, OpenTelemetry. Done.
 4. **MCP server** (TypeScript, [mcp/](mcp/)): read tools plus `propose_allocation` and `flag_for_human`; approval is
    deliberately not a tool, and the agent token is refused by the approve endpoint. Tool-selection eval with 7

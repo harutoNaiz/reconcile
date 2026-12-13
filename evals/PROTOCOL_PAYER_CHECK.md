@@ -59,7 +59,8 @@ and was rerun whole on 2026-12-13; every shard is complete and the item sets mat
 2. **What's left is the right customer, wrong month.** All 16 remaining errors are `recurring`, `retainer_month`,
    `two_months` or one `ref_typo`: the payer is right, the invoice period isn't. The payer check can't see that by
    design; it needs a period rule (the narration says "RETAINER SEP", the invoice says which month it bills).
-3. **Nothing correct was lost**, and precision of the proposals rose from 73 % to 92 % on dev (79 % to 88 % held-out).
+3. **Correct answers held overall** (59 → 61 dev, 75 → 79 held-out; item by item 39 were lost and 45 gained, the
+   run-to-run noise PROTOCOL_NUDGE finding 4 describes), and precision of the proposals rose from 73 % to 92 % on dev (79 % to 88 % held-out).
 4. **Against the bar** (beat 63 % correct with 0 % wrong): still no. 23 % correct with 2-3 % wrong is still worse
    than the rules alone (30 % correct, 0 % wrong). The check fixes a class of error; it doesn't fix a model that
    leaves half the queue undecided.

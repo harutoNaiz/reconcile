@@ -65,7 +65,7 @@ Phase 3 is optional. If the customer is happy at phase 2 (searching replaced by 
 | Metric | Target | Where it comes from |
 |---|---|---|
 | Wrong postings | 0 | Weekly sample audit + every customer dispute traced back. *Measured on synthetic data:* rules 0 wrong across 7 seeds. |
-| Auto-matched share | 80-90 % of credits | `reconcile run` counts. *Measured on synthetic data:* ~85 % (224 of 261, seed 7). |
+| Auto-matched share | 80-90 % of credits | `reconcile run` counts. *Measured on synthetic data:* ~80 % (208 of 261, seed 7). |
 | Review queue age | nothing older than 2 working days | `review_queue` + approval timestamps |
 | Days behind | from 3 to same-day | the accountants' own measure |
 | Month-end close | from 5-7 days to 2 | finance lead |
