@@ -2,8 +2,22 @@
 
 [![ci](https://github.com/harutoNaiz/reconcile/actions/workflows/ci.yml/badge.svg)](https://github.com/harutoNaiz/reconcile/actions/workflows/ci.yml) [![quickstart](https://github.com/harutoNaiz/reconcile/actions/workflows/quickstart.yml/badge.svg)](https://github.com/harutoNaiz/reconcile/actions/workflows/quickstart.yml)
 
+## 60-second tour
+
 Matches incoming bank credits to invoices and posts them to a double-entry ledger, with rules that send anything
 uncertain to a person instead of guessing. A wrong match is worse than no match: the books look right and aren't.
+
+![Terminal recording: the demo reconciles 261 synthetic bank credits, lists the review queue, then an export that fails a balance check](docs/assets/demo.gif)
+
+The recording is the real output of the commands below, made in CI ([demo-recording](.github/workflows/demo-recording.yml)).
+
+**What it shows**
+
+1. Rules on 261 synthetic bank credits: **208 matched, 0 wrong; 53 left for a person**, each with a reason.
+2. Onboarding 40 synthetic bank-export formats: **0 wrong and silently accepted**; 16 sent to a person.
+3. Gateway webhooks (duplicates, out-of-order, crash mid-transaction, replay, forged signature): ledger balances identical in every case.
+
+One command, Python 3.10+, standard library only: `git clone https://github.com/harutoNaiz/reconcile && cd reconcile && python -m reconcile demo`. More below, with the full tables and the caveats.
 
 ```mermaid
 flowchart LR
@@ -286,7 +300,7 @@ uses the same gates and fills in with a key (`bash scripts/llm_evals.sh`).
 
 ```bash
 pip install pytest
-python -m pytest -q                        # 120 tests: rules, ledger, agent, approval, webhooks, onboarding
+python -m pytest -q                        # 123 tests: rules, ledger, agent, approval, webhooks, onboarding
 python -m reconcile demo                   # synth + import + reconcile + score into ./data
 python -m reconcile review                 # what is in suspense, and why
 python -m reconcile run                    # safe to run again: nothing new is posted
