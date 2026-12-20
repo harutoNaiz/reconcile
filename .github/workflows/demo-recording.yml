@@ -1,0 +1,60 @@
+# Records the README demo: the real commands, real output, in a terminal (asciinema), then renders a GIF (agg).
+# Manual only. Download the artifacts, then commit the GIF as docs/assets/demo.gif.
+name: demo-recording
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AGG_VERSION: v1.9.0
+  # sha256 of agg-x86_64-unknown-linux-gnu, from https://github.com/asciinema/agg/releases/tag/v1.9.0
+  AGG_SHA256: f111e315cd71056b116302342553dd765b7297579ed511f111d0cedb442aeda6
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install reconcile and asciinema
+        run: pip install . asciinema
+      - name: Install agg (pinned, checksum verified)
+        run: |
+          curl -fsSL -o agg "https://github.com/asciinema/agg/releases/download/${AGG_VERSION}/agg-x86_64-unknown-linux-gnu"
+          echo "${AGG_SHA256}  agg" | sha256sum -c -
+          chmod +x agg
+      - name: Write the recording driver
+        run: |
+          cat > "$RUNNER_TEMP/driver.sh" <<'DRIVER'
+          set -e
+          run() { printf '\033[1;32m$\033[0m %s\n' "$1"; sleep 0.8; eval "$1"; sleep "${2:-2}"; }
+          run 'python -m reconcile demo --out /tmp/rec' 6
+          run 'python -m reconcile review --db /tmp/rec/ledger.db | head -6' 4
+          run 'python -m reconcile onboard examples/onboard_flagged.csv | tail -6' 5
+          DRIVER
+      - name: Record
+        run: |
+          # asciinema needs a pty; `script` provides one on the runner
+          script -qec "asciinema rec --overwrite --cols 110 --rows 40 --idle-time-limit 2 --command 'bash $RUNNER_TEMP/driver.sh' demo.cast" /dev/null
+          ls -l demo.cast
+      - name: Render GIF
+        run: |
+          ./agg --font-size 16 --idle-time-limit 2 --speed 1.3 --last-frame-duration 3 demo.cast demo.gif
+          ls -l demo.cast demo.gif
+          python - <<'PY'
+          import json
+          lines = open("demo.cast").read().splitlines()[1:]
+          print("recording length: %.1f s" % json.loads(lines[-1])[0])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-recording
+          path: |
+            demo.cast
+            demo.gif
