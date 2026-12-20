@@ -33,7 +33,7 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/driver.sh" <<'DRIVER'
           set -e
-          run() { printf '\033[1;32m$\033[0m %s\n' "$1"; sleep 0.8; eval "$1"; sleep "${2:-2}"; }
+          run() { printf '\033[H\033[2J'; printf '\033[1;32m$\033[0m %s\n' "$1"; sleep 0.8; eval "$1"; sleep "${2:-2}"; }
           run 'python -m reconcile demo --out /tmp/rec' 6
           run 'python -m reconcile review --db /tmp/rec/ledger.db | head -6' 4
           run 'python -m reconcile onboard examples/onboard_flagged.csv | tail -6' 5
@@ -41,7 +41,7 @@ jobs:
       - name: Record
         run: |
           # asciinema needs a pty; `script` provides one on the runner
-          script -qec "asciinema rec --overwrite --cols 110 --rows 40 --idle-time-limit 2 --command 'bash $RUNNER_TEMP/driver.sh' demo.cast" /dev/null
+          script -qec "asciinema rec --overwrite --cols 130 --rows 40 --idle-time-limit 2 --command 'bash $RUNNER_TEMP/driver.sh' demo.cast" /dev/null
           ls -l demo.cast
       - name: Render GIF
         run: |
