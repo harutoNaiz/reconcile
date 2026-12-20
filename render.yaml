@@ -1,0 +1,25 @@
+# Render blueprint (fallback, no card needed per Render's free-instance docs; see docs/DEPLOY.md).
+# NOT DEPLOYED. Secrets marked sync:false are prompted for in the Render dashboard; none live in this file.
+databases:
+  - name: reconcile-db
+    plan: free            # expires 30 days after creation (docs/DEPLOY.md)
+    databaseName: reconcile
+
+services:
+  - type: web
+    name: reconcile
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free            # spins down after 15 min idle; ~1 min to wake
+    healthCheckPath: /health
+    envVars:
+      - key: RECONCILE_DB
+        fromDatabase:
+          name: reconcile-db
+          property: connectionString
+      - key: RECONCILE_ADMIN_TOKEN
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false

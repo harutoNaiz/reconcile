@@ -196,6 +196,8 @@ tool-selection eval) once a hosted key is set in the environment. Hosted-model r
 | `GET /review-queue`, `GET /proposals`, `POST /proposals/{utr}/approve` | the human side of the agent |
 | `GET /balances`, `GET /` | balances and a small read-only runs page |
 
+Deploy: [docs/DEPLOY.md](docs/DEPLOY.md) (config ready; not deployed yet).
+
 Writes need `Authorization: Bearer $RECONCILE_ADMIN_TOKEN`; if that variable is unset, writes are refused rather than
 left open. Each webhook is off until its secret is set (`RAZORPAY_WEBHOOK_SECRET`, `STRIPE_WEBHOOK_SECRET`; test
 mode only).
