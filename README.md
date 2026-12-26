@@ -308,7 +308,7 @@ uses the same gates and fills in with a key (`bash scripts/llm_evals.sh`).
 
 ```bash
 pip install pytest
-python -m pytest -q                        # 123 tests: rules, ledger, agent, approval, webhooks, onboarding
+python -m pytest -q                        # 127 tests: rules, ledger, agent, approval, webhooks, onboarding, tracing
 python -m reconcile demo                   # synth + import + reconcile + score into ./data
 python -m reconcile review                 # what is in suspense, and why
 python -m reconcile run                    # safe to run again: nothing new is posted
