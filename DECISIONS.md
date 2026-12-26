@@ -55,6 +55,7 @@ Why the code is shaped the way it is, what else was considered, and what to say 
 | Event ids stored as `stripe:<id>` | Both gateways use `evt_...` ids in one table; a collision would silently drop a real event | one table per gateway |
 | `approve()` reads, re-checks and posts in one transaction under the books lock | Between the check and the write, a webhook or a second approval could settle the same invoice; both would pass the check and post. Found in a review on 2026-12-10: the test runs a second connection mid-check, and the old code settled an invoice twice (open balance -₹11,000) | checking first, then opening the transaction (check-then-act) |
 | OpenTelemetry optional; trace id stored with each run | The core stays dependency-free; a run in `/runs` links to its trace | logging only |
+| Agent spans carry sizes and counts, not text | Bank narrations are typed by third parties and prompts may hold customer data; a trace backend is a wider audience than the ledger | Recording prompts and tool results (GenAI content events) |
 
 ## The MCP server
 

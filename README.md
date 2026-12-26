@@ -210,6 +210,14 @@ tool-selection eval) once a hosted key is set in the environment. Hosted-model r
 | `GET /review-queue`, `GET /proposals`, `POST /proposals/{utr}/approve` | the human side of the agent |
 | `GET /balances`, `GET /` | balances and a small read-only runs page |
 
+**Agent traces.** With the OpenTelemetry SDK installed, each credit the agent works on is one `agent.propose` span
+(`utr`, `reconcile.outcome` = proposed | flagged | rejected_by_validator | ..., steps, token totals), with a
+`chat <model>` child per model call (`gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens` /
+`output_tokens` when the provider reports them, latency) and an `execute_tool <name>` child per tool call
+(`gen_ai.tool.name`, argument and result sizes in bytes). Attributes hold sizes and counts, not the bank narration,
+prompts or tool results. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to read a run in Jaeger or Langfuse. Covered by
+`tests/test_agent_tracing.py` against an in-memory exporter; not yet checked against a live Jaeger or Langfuse.
+
 Deploy: [docs/DEPLOY.md](docs/DEPLOY.md) (config ready; not deployed yet).
 
 Writes need `Authorization: Bearer $RECONCILE_ADMIN_TOKEN`; if that variable is unset, writes are refused rather than

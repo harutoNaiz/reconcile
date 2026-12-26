@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import date
 
+from . import tracing
 from .matcher import Book, Line
 from .money import TDS_RATES, fmt, tds, to_minor
 
@@ -215,6 +216,7 @@ class Result:
     latency_s: float = 0.0
     invalid_proposals: int = 0
     nudged: bool = False
+    validator_reason: str = ""  # first error of the last proposal the validator refused
     payer_refusals: list = field(default_factory=list)  # proposals the payer check refused: [[(invoice_id, paise)]]
     period_refusals: list = field(default_factory=list)  # proposals the period check refused, same shape
     transcript: list = field(default_factory=list)
@@ -288,6 +290,21 @@ class Scripted:
 def investigate(provider, book: Book, line: Line, reason: str, history: dict, min_confidence: float = 0.8,
                 max_steps: int = 8, nudge: bool = False, payer_check: bool = False,
                 period_check: bool = False) -> Result:
+    """One span per credit. Attributes are outcome and counts; the narration and the model's text stay out of them."""
+    with tracing.span("agent.propose", utr=line.utr, **{"gen_ai.operation.name": "invoke_agent"}) as sp:
+        res = _investigate(provider, book, line, reason, history, min_confidence, max_steps, nudge, payer_check,
+                           period_check)
+        outcome = "rejected_by_validator" if res.invalid_proposals and not res.allocations and \
+            res.outcome != "flagged" else res.outcome
+        tracing.set_attrs(sp, **{"reconcile.outcome": outcome, "reconcile.result": res.outcome,
+                                 "reconcile.steps": res.steps, "reconcile.invalid_proposals": res.invalid_proposals,
+                                 "reconcile.validator_reason": res.validator_reason or None,
+                                 "gen_ai.usage.input_tokens": res.prompt_tokens or None,
+                                 "gen_ai.usage.output_tokens": res.completion_tokens or None})
+        return res
+
+
+def _investigate(provider, book, line, reason, history, min_confidence, max_steps, nudge, payer_check, period_check):
     tools = Tools(book, line, history)
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": (
         f"Credit on {line.date}: {rupees(line.amount)} rupees.\n"
@@ -297,7 +314,14 @@ def investigate(provider, book: Book, line: Line, reason: str, history: dict, mi
     try:
         for step in range(1, max_steps + 1):
             res.steps = step
-            reply = provider.chat(messages, TOOLS)
+            with tracing.span(f"chat {provider.name}", **{"gen_ai.operation.name": "chat",
+                                                          "gen_ai.request.model": provider.name}) as sp:
+                t1 = time.perf_counter()
+                reply = provider.chat(messages, TOOLS)
+                tracing.set_attrs(sp, **{"gen_ai.usage.input_tokens": reply.prompt_tokens or None,
+                                         "gen_ai.usage.output_tokens": reply.completion_tokens or None,
+                                         "reconcile.tool_calls": len(reply.tool_calls),
+                                         "reconcile.latency_ms": round((time.perf_counter() - t1) * 1000, 1)})
             res.prompt_tokens += reply.prompt_tokens
             res.completion_tokens += reply.completion_tokens
             if not reply.tool_calls:
@@ -313,7 +337,12 @@ def investigate(provider, book: Book, line: Line, reason: str, history: dict, mi
                 for c in reply.tool_calls]})
             done = False
             for c in reply.tool_calls:
-                out, done = _dispatch(tools, c, res, book, line, min_confidence, payer_check, period_check)
+                with tracing.span(f"execute_tool {c.name}", **{"gen_ai.operation.name": "execute_tool",
+                                                              "gen_ai.tool.name": c.name,
+                                                              "reconcile.args_bytes": len(c.arguments)}) as sp:
+                    out, done = _dispatch(tools, c, res, book, line, min_confidence, payer_check, period_check)
+                    tracing.set_attrs(sp, **{"reconcile.result_bytes": len(json.dumps(out, default=str)),
+                                             "reconcile.rejected": isinstance(out, dict) and "rejected" in out})
                 res.transcript.append({"tool": c.name, "args": c.arguments[:500], "result": str(out)[:500]})
                 messages.append({"role": "tool", "tool_call_id": c.id, "content": json.dumps(out, default=str)})
                 if done:
@@ -346,6 +375,7 @@ def _dispatch(tools: Tools, c: ToolCall, res: Result, book: Book, line: Line, mi
             errors = validate(book, line, allocs, tds_, payer_check, period_check)
             if errors:
                 res.invalid_proposals += 1
+                res.validator_reason = errors[0][:200]
                 if not validate(book, line, allocs, tds_):  # valid apart from the checks: record which refused it
                     if payer_check and validate(book, line, allocs, tds_, payer_check=True):
                         res.payer_refusals.append(allocs)

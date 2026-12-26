@@ -2,7 +2,9 @@
 
 One span per reconciliation run with a child per bank credit (utr, rule), one per webhook (event type, outcome).
 Export goes to OTLP when OTEL_EXPORTER_OTLP_ENDPOINT is set (Jaeger, Grafana Tempo, Langfuse...), to stdout when
-RECONCILE_TRACE_CONSOLE=1. The run's trace id is stored with the run, so /runs links to the trace.
+RECONCILE_TRACE_CONSOLE=1.
+The agent adds `agent.propose` per queue item, `chat <model>` per model call and `execute_tool <name>` per tool call
+(GenAI semantic-convention attribute names). Attributes carry sizes and counts, never prompt or tool-result text. The run's trace id is stored with the run, so /runs links to the trace.
 """
 import os
 from contextlib import contextmanager
@@ -46,6 +48,14 @@ def span(name: str, **attrs):
     with trace.get_tracer("reconcile").start_as_current_span(
             name, attributes={k: v for k, v in attrs.items() if v is not None}) as s:
         yield s
+
+
+def set_attrs(s, **attrs):
+    """Set attributes on a span after the fact (token counts arrive with the reply). No-op without the SDK."""
+    if s is not None:
+        for k, v in attrs.items():
+            if v is not None:
+                s.set_attribute(k, v)
 
 
 def current_trace_id():
