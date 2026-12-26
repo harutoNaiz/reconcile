@@ -140,6 +140,26 @@ def period_errors(book: Book, line: Line, allocs: list) -> list:
     return errors
 
 
+# Fixed codes for the validator's messages, so traces say which check refused a proposal without its text
+# (the messages name customers, invoices and amounts). Order matters: first match wins.
+_CHECK_CODES = (
+    ("the narration names no month", "period_oldest_first"), ("the narration names ", "period_mismatch"),
+    ("nothing in the bank narration ties", "payer_mismatch"), ("no allocations", "no_allocations"),
+    (" does not exist", "unknown_invoice"), (" appears twice", "duplicate_invoice"),
+    (" invoice; only INR", "currency"), (" after the money arrived", "issued_after_credit"),
+    ("amount must be positive", "non_positive_amount"), (" is more than its open ", "over_open_amount"),
+    ("allocations ", "sum_mismatch"), ("TDS ", "tds_rate"),
+)
+
+
+def check_code(message: str) -> str:
+    """The validator check behind a refusal message, as a fixed code ("other" if none matches)."""
+    for needle, code in _CHECK_CODES:
+        if needle in message:
+            return code
+    return "other"
+
+
 def validate(book: Book, line: Line, allocs: list, tds_: int, payer_check: bool = False,
              period_check: bool = False) -> list:
     errors, seen = [], set()
@@ -298,7 +318,7 @@ def investigate(provider, book: Book, line: Line, reason: str, history: dict, mi
             res.outcome != "flagged" else res.outcome
         tracing.set_attrs(sp, **{"reconcile.outcome": outcome, "reconcile.result": res.outcome,
                                  "reconcile.steps": res.steps, "reconcile.invalid_proposals": res.invalid_proposals,
-                                 "reconcile.validator_reason": res.validator_reason or None,
+                                 "reconcile.validator_check": check_code(res.validator_reason) if res.validator_reason else None,
                                  "gen_ai.usage.input_tokens": res.prompt_tokens or None,
                                  "gen_ai.usage.output_tokens": res.completion_tokens or None})
         return res

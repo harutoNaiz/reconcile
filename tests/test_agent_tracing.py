@@ -59,7 +59,8 @@ def test_flagged_and_rejected_outcomes(spans):
     by_name, finished = run(spans, [propose(("INV-9999", "50000.00")), Reply("not sure", [])])
     root = by_name["agent.propose"].attributes
     assert root["reconcile.outcome"] == "rejected_by_validator" and root["reconcile.invalid_proposals"] == 1
-    assert "INV-9999 does not exist" in root["reconcile.validator_reason"]
+    assert root["reconcile.validator_check"] == "unknown_invoice"
+    assert not any("INV-9999" in str(v) for v in root.values())
     assert [s.attributes["reconcile.rejected"] for s in finished if s.name.endswith("propose_allocation")] == [True]
 
 
@@ -69,5 +70,24 @@ def test_no_prompt_or_result_text_in_attributes(spans):
         for k, v in s.attributes.items():
             assert isinstance(v, (int, float, bool)) or k in {
                 "utr", "gen_ai.operation.name", "gen_ai.request.model", "gen_ai.tool.name", "reconcile.outcome",
-                "reconcile.result", "reconcile.validator_reason"}, (s.name, k)
+                "reconcile.result", "reconcile.validator_check"}, (s.name, k)
             assert SECRET_NARRATION not in str(v) and "Kaveri Textiles" not in str(v) and "test" != v
+
+
+def test_every_validator_message_maps_to_a_code():
+    from reconcile.agent import check_code
+    samples = {
+        "the narration names Mar 2026, but INV-1 bills Feb 2026 (issued 2026-02-01). Open ...": "period_mismatch",
+        "the narration names no month and no invoice number, and X has an open invoice": "period_oldest_first",
+        "nothing in the bank narration ties this credit to X, the customer of INV-1": "payer_mismatch",
+        "no allocations": "no_allocations", "INV-1 does not exist": "unknown_invoice",
+        "INV-1 appears twice": "duplicate_invoice", "INV-1 is a USD invoice; only INR invoices can be proposed": "currency",
+        "INV-1 was issued on 2026-03-02, after the money arrived on 2026-03-01": "issued_after_credit",
+        "INV-1: amount must be positive": "non_positive_amount",
+        "INV-1: ₹600.00 is more than its open ₹500.00": "over_open_amount",
+        "allocations ₹500.00 minus TDS ₹0.00 = ₹500.00, but the credit is ₹400.00": "sum_mismatch",
+        "TDS ₹7.00 is not 2%, 10% of ₹500.00": "tds_rate",
+    }
+    for msg, code in samples.items():
+        assert check_code(msg) == code, msg
+    assert check_code("something new") == "other"
